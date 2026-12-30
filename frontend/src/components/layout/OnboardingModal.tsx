@@ -1,0 +1,415 @@
+import { useRef, useState } from 'react';
+import {
+  CheckCircle2,
+  FolderOpen,
+  Github,
+  KeyRound,
+  Loader2,
+  Play,
+  Plus,
+  X,
+  XCircle,
+} from 'lucide-react';
+import { api } from '../../api/client';
+import { useWorkspaceStore } from '../../store/useWorkspaceStore';
+import type { AnalyzeProgressEvent } from '../../types/graph';
+
+type SourceTab = 'local' | 'github_public' | 'github_app';
+
+export function OnboardingModal() {
+  const {
+    onboardingModalOpen,
+    setOnboardingModalOpen,
+    activeWorkspaceId,
+    workspaces,
+    repos,
+    fetchWorkspaces,
+    selectWorkspace,
+    refreshWorkspaceData,
+    showToast,
+  } = useWorkspaceStore();
+
+  const [wsName, setWsName] = useState('');
+  const [wsDesc, setWsDesc] = useState('');
+  const [creatingWs, setCreatingWs] = useState(false);
+
+  const [tab, setTab] = useState<SourceTab>('local');
+  const [sourceUri, setSourceUri] = useState('');
+  const [repoName, setRepoName] = useState('');
+  const [appId, setAppId] = useState('');
+  const [pemFile, setPemFile] = useState<File | null>(null);
+  const [useEnvPem, setUseEnvPem] = useState(false);
+  const [addingRepo, setAddingRepo] = useState(false);
+  const [testingAuth, setTestingAuth] = useState(false);
+  const [authStatus, setAuthStatus] = useState<{ ok: boolean; message: string } | null>(null);
+
+  const [analyzing, setAnalyzing] = useState(false);
+  const [forceRebuild, setForceRebuild] = useState(false);
+  const [progress, setProgress] = useState<AnalyzeProgressEvent | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  if (!onboardingModalOpen) return null;
+
+  const activeWs = workspaces.find((w) => w.id === activeWorkspaceId);
+
+  const handleCreateWorkspace = async () => {
+    if (!wsName.trim()) return;
+    setCreatingWs(true);
+    try {
+      const ws = await api.createWorkspace(wsName.trim(), wsDesc.trim());
+      setWsName('');
+      setWsDesc('');
+      await fetchWorkspaces();
+      await selectWorkspace(ws.id);
+      showToast(`Created workspace '${ws.name}'.`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to create workspace.');
+    } finally {
+      setCreatingWs(false);
+    }
+  };
+
+  const handleTestAuth = async () => {
+    if (!activeWorkspaceId || !sourceUri.trim()) {
+      setAuthStatus({ ok: false, message: 'Select a workspace and enter owner/repo first.' });
+      return;
+    }
+    setTestingAuth(true);
+    setAuthStatus(null);
+    try {
+      const fd = new FormData();
+      fd.append('source_uri', sourceUri.trim());
+      if (appId.trim()) fd.append('github_app_id', appId.trim());
+      if (pemFile) fd.append('pem_file', pemFile);
+      const res = await api.testRepoAuth(activeWorkspaceId, fd);
+      setAuthStatus({ ok: res.ok, message: res.message });
+    } catch (err) {
+      setAuthStatus({
+        ok: false,
+        message: err instanceof Error ? err.message : 'Auth test failed.',
+      });
+    } finally {
+      setTestingAuth(false);
+    }
+  };
+
+  const handleAddRepo = async () => {
+    if (!activeWorkspaceId) {
+      showToast('Create or select a workspace first.');
+      return;
+    }
+    if (!sourceUri.trim()) {
+      showToast('Enter a folder path or GitHub repository.');
+      return;
+    }
+    setAddingRepo(true);
+    setAuthStatus(null);
+    try {
+      if (tab === 'github_app') {
+        const fd = new FormData();
+        fd.append('source_type', 'github');
+        fd.append('source_uri', sourceUri.trim());
+        if (repoName.trim()) fd.append('name', repoName.trim());
+        fd.append('auth_mode', 'github_app');
+        if (appId.trim()) fd.append('github_app_id', appId.trim());
+        if (useEnvPem) fd.append('use_env_pem', 'true');
+        if (pemFile) fd.append('pem_file', pemFile);
+        await api.addRepoMultipart(activeWorkspaceId, fd);
+      } else {
+        await api.addRepoJson(activeWorkspaceId, {
+          source_type: tab === 'local' ? 'local' : 'github',
+          source_uri: sourceUri.trim(),
+          name: repoName.trim() || undefined,
+          auth_mode: 'none',
+        });
+      }
+      setSourceUri('');
+      setRepoName('');
+      setPemFile(null);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      await fetchWorkspaces();
+      await refreshWorkspaceData();
+      showToast('Repository added to workspace.');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to add repository.');
+    } finally {
+      setAddingRepo(false);
+    }
+  };
+
+  const handleAnalyze = async () => {
+    if (!activeWorkspaceId) return;
+    setAnalyzing(true);
+    setProgress({ stage: 'starting', progress_pct: 5, message: 'Triggering analysis job...', done: false, error: null });
+    try {
+      await api.triggerAnalyze(activeWorkspaceId, forceRebuild);
+      await api.streamAnalyze(activeWorkspaceId, (ev) => {
+        setProgress(ev);
+      });
+      await fetchWorkspaces();
+      await refreshWorkspaceData();
+      showToast('Workspace analysis completed.');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Analysis failed.';
+      setProgress({ stage: 'error', progress_pct: 100, message: msg, done: true, error: msg });
+      showToast(msg);
+    } finally {
+      setAnalyzing(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+      <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-borderSubtle bg-panel shadow-2xl">
+        <div className="flex items-center justify-between border-b border-borderSubtle px-5 py-4">
+          <div>
+            <h2 className="text-sm font-semibold text-slate-100">Workspace &amp; Repository Setup</h2>
+            <p className="text-[11px] text-slate-400">
+              Create a workspace, attach local folders or GitHub repos, and run hybrid analysis
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setOnboardingModalOpen(false)}
+            className="rounded-md p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="flex-1 space-y-5 overflow-y-auto px-5 py-4">
+          {/* Step 1: Create workspace */}
+          <section className="rounded-xl border border-borderSubtle bg-surface/60 p-3.5">
+            <div className="mb-2 text-xs font-semibold text-slate-200">
+              1. Create Workspace
+              {activeWs && (
+                <span className="ml-2 font-normal text-sky-300">
+                  (Active: {activeWs.name})
+                </span>
+              )}
+            </div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              <input
+                type="text"
+                value={wsName}
+                onChange={(e) => setWsName(e.target.value)}
+                placeholder="Workspace name"
+                className="rounded-lg border border-borderSubtle bg-canvas px-3 py-1.5 text-xs text-slate-100 focus:border-sky-500 focus:outline-none"
+              />
+              <input
+                type="text"
+                value={wsDesc}
+                onChange={(e) => setWsDesc(e.target.value)}
+                placeholder="Optional description"
+                className="rounded-lg border border-borderSubtle bg-canvas px-3 py-1.5 text-xs text-slate-100 focus:border-sky-500 focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => void handleCreateWorkspace()}
+                disabled={creatingWs || !wsName.trim()}
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-sky-500 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-400 disabled:opacity-50"
+              >
+                {creatingWs ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
+                Create
+              </button>
+            </div>
+          </section>
+
+          {/* Step 2: Add repo */}
+          <section className="rounded-xl border border-borderSubtle bg-surface/60 p-3.5">
+            <div className="mb-2.5 text-xs font-semibold text-slate-200">2. Add Repository</div>
+            <div className="mb-3 flex gap-1.5">
+              {(
+                [
+                  { id: 'local', label: 'Local Folder', Icon: FolderOpen },
+                  { id: 'github_public', label: 'Public GitHub', Icon: Github },
+                  { id: 'github_app', label: 'Private GitHub App', Icon: KeyRound },
+                ] as const
+              ).map(({ id, label, Icon }) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => {
+                    setTab(id);
+                    setAuthStatus(null);
+                  }}
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+                    tab === id
+                      ? 'border-sky-400/60 bg-sky-500/20 text-sky-200'
+                      : 'border-borderSubtle bg-canvas text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            <div className="space-y-2.5">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                <input
+                  type="text"
+                  value={sourceUri}
+                  onChange={(e) => setSourceUri(e.target.value)}
+                  placeholder={
+                    tab === 'local' ? '/abs/path/to/repo' : 'owner/repo or https://github.com/owner/repo'
+                  }
+                  className="sm:col-span-2 rounded-lg border border-borderSubtle bg-canvas px-3 py-1.5 font-mono text-xs text-slate-100 focus:border-sky-500 focus:outline-none"
+                />
+                <input
+                  type="text"
+                  value={repoName}
+                  onChange={(e) => setRepoName(e.target.value)}
+                  placeholder="Display name (opt)"
+                  className="rounded-lg border border-borderSubtle bg-canvas px-3 py-1.5 text-xs text-slate-100 focus:border-sky-500 focus:outline-none"
+                />
+              </div>
+
+              {tab === 'github_app' && (
+                <div className="space-y-2 rounded-lg border border-indigo-500/30 bg-indigo-500/5 p-3">
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <input
+                      type="text"
+                      value={appId}
+                      onChange={(e) => setAppId(e.target.value)}
+                      placeholder="GitHub App ID (numeric)"
+                      className="rounded-lg border border-borderSubtle bg-canvas px-3 py-1.5 font-mono text-xs text-slate-100 focus:border-sky-500 focus:outline-none"
+                    />
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept=".pem"
+                      onChange={(e) => setPemFile(e.target.files?.[0] ?? null)}
+                      className="rounded-lg border border-borderSubtle bg-canvas px-2 py-1 text-[11px] text-slate-300 file:mr-2 file:rounded file:border-0 file:bg-slate-700 file:px-2 file:py-0.5 file:text-[11px] file:text-slate-100"
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="flex items-center gap-1.5 text-[11px] text-slate-300">
+                      <input
+                        type="checkbox"
+                        checked={useEnvPem}
+                        onChange={(e) => setUseEnvPem(e.target.checked)}
+                        className="rounded border-borderSubtle bg-canvas"
+                      />
+                      Use server default `.env` key (`GITHUB_APP_PRIVATE_KEY_PATH`)
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => void handleTestAuth()}
+                      disabled={testingAuth}
+                      className="inline-flex items-center gap-1 rounded-md border border-indigo-400/50 bg-indigo-500/15 px-2.5 py-1 text-[11px] font-medium text-indigo-200 hover:bg-indigo-500/25"
+                    >
+                      {testingAuth && <Loader2 className="h-3 w-3 animate-spin" />}
+                      Test Auth
+                    </button>
+                  </div>
+                  {authStatus && (
+                    <div
+                      className={`flex items-center gap-1.5 text-[11px] ${
+                        authStatus.ok ? 'text-emerald-300' : 'text-rose-300'
+                      }`}
+                    >
+                      {authStatus.ok ? <CheckCircle2 className="h-3.5 w-3.5" /> : <XCircle className="h-3.5 w-3.5" />}
+                      {authStatus.message}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => void handleAddRepo()}
+                  disabled={addingRepo || !activeWorkspaceId}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/15 px-3 py-1.5 text-xs font-medium text-sky-200 hover:bg-sky-500/25 disabled:opacity-50"
+                >
+                  {addingRepo ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
+                  Add Repository
+                </button>
+              </div>
+            </div>
+
+            {repos.length > 0 && (
+              <div className="mt-3 space-y-1.5 border-t border-borderSubtle pt-2.5">
+                <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                  Attached Repositories ({repos.length})
+                </div>
+                {repos.map((r) => (
+                  <div
+                    key={r.id}
+                    className="flex items-center justify-between rounded-lg border border-borderSubtle bg-canvas px-3 py-1.5 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <span className="font-semibold text-slate-200">{r.name}</span>
+                      <span className="ml-2 truncate font-mono text-[10px] text-slate-400">
+                        {r.source_uri}
+                      </span>
+                    </div>
+                    <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">
+                      {r.auth_mode === 'github_app' ? 'GitHub App' : r.source_type}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          {/* Step 3: Trigger analysis + live SSE progress */}
+          <section className="rounded-xl border border-borderSubtle bg-surface/60 p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-xs font-semibold text-slate-200">3. Run Hybrid Analysis</div>
+                <div className="text-[11px] text-slate-400">
+                  Docs + AST/SQL + Multi-repo Stitch + Drift + LLM Synthesis
+                </div>
+              </div>
+              <div className="flex items-center gap-3">
+                <label className="flex items-center gap-1.5 text-[11px] text-slate-300">
+                  <input
+                    type="checkbox"
+                    checked={forceRebuild}
+                    onChange={(e) => setForceRebuild(e.target.checked)}
+                    className="rounded border-borderSubtle bg-canvas"
+                  />
+                  Force rebuild
+                </label>
+                <button
+                  type="button"
+                  onClick={() => void handleAnalyze()}
+                  disabled={analyzing || !activeWorkspaceId || repos.length === 0}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+                >
+                  {analyzing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
+                  Analyze Workspace
+                </button>
+              </div>
+            </div>
+
+            {progress && (
+              <div className="mt-3 space-y-1.5">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className={progress.error ? 'text-rose-300' : 'text-sky-200'}>
+                    {progress.stage}: {progress.message}
+                  </span>
+                  <span className="font-mono text-slate-300">{progress.progress_pct}%</span>
+                </div>
+                <div className="h-2 w-full overflow-hidden rounded-full bg-canvas">
+                  <div
+                    className={`h-full transition-all duration-300 ${
+                      progress.error
+                        ? 'bg-rose-500'
+                        : progress.done
+                          ? 'bg-emerald-400'
+                          : 'bg-sky-400'
+                    }`}
+                    style={{ width: `${Math.min(100, Math.max(4, progress.progress_pct))}%` }}
+                  />
+                </div>
+              </div>
+            )}
+          </section>
+        </div>
+      </div>
+    </div>
+  );
+}

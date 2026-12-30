@@ -1,0 +1,20 @@
+[Unit]
+Description=ArchLens FastAPI Backend (bound to 127.0.0.1:8789 for Cloudflare Tunnel)
+After=network-online.target agy-gateway.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/ask/archlens/backend
+EnvironmentFile=/home/ask/archlens/.env
+Environment=HOME=/home/ask
+Environment=PATH=/home/ask/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ExecStart=/home/ask/archlens/backend/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8789 --workers 1
+Restart=always
+RestartSec=3
+TimeoutStopSec=15
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,1 @@
+"""ArchLens FastAPI backend package."""

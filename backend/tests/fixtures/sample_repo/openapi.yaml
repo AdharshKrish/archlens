@@ -1,0 +1,48 @@
+openapi: 3.1.0
+info:
+  title: Sample Commerce API
+  version: 1.0.0
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+paths:
+  /health:
+    get:
+      summary: Public health check
+      security: []
+      responses:
+        "200":
+          description: OK
+  /api/orders:
+    get:
+      summary: List current user orders
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Order list
+    post:
+      summary: Create a new order
+      security:
+        - bearerAuth: []
+      responses:
+        "201":
+          description: Created
+  /api/orders/{order_id}:
+    get:
+      summary: Fetch single order details
+      security: []
+      responses:
+        "200":
+          description: Order detail
+  /api/orders/legacy:
+    delete:
+      summary: Deprecated legacy order deletion endpoint
+      security:
+        - bearerAuth: []
+      responses:
+        "204":
+          description: Deleted
