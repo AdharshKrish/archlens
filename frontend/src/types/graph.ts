@@ -53,6 +53,15 @@ export interface HealthResponse {
   auth_required: boolean;
   agy_gateway_reachable: boolean;
   llm_configured: boolean;
+  github_app_configured?: boolean;
+}
+
+export interface GitHubRepoItem {
+  full_name: string;
+  private: boolean;
+  default_branch: string;
+  description: string;
+  html_url: string;
 }
 
 export interface WorkspaceResponse {

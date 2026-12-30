@@ -27,6 +27,7 @@ from app.ingestion.github_auth import (
 from app.models import (
     AnalyzeRequest,
     AnalyzeTriggerResponse,
+    GitHubRepoItem,
     RepoAuthTestResponse,
     RepositoryResponse,
     WorkspaceCreate,
@@ -35,6 +36,18 @@ from app.models import (
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/workspaces", tags=["workspaces"])
+github_router = APIRouter(prefix="/api/github", tags=["github"])
+
+
+@github_router.get("/repos", response_model=list[GitHubRepoItem])
+async def list_github_app_repos() -> list[GitHubRepoItem]:
+    """List repositories accessible via the server-configured GitHub App."""
+    authenticator = GitHubAppAuthenticator()
+    try:
+        items = await asyncio.to_thread(authenticator.list_accessible_repositories)
+    except GitHubAuthError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    return [GitHubRepoItem(**item) for item in items]
 
 
 def _require_workspace(workspace_id: str) -> None:

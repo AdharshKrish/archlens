@@ -77,6 +77,17 @@ class HealthResponse(BaseModel):
     auth_required: bool
     agy_gateway_reachable: bool
     llm_configured: bool
+    github_app_configured: bool = False
+
+
+class GitHubRepoItem(BaseModel):
+    """Accessible repository discovered via the server-configured GitHub App."""
+
+    full_name: str
+    private: bool = True
+    default_branch: str = "main"
+    description: str = ""
+    html_url: str = ""
 
 
 class WorkspaceCreate(BaseModel):

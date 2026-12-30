@@ -5,6 +5,7 @@ import type {
   ConnectionConfig,
   DriftIssue,
   FilePeekResponse,
+  GitHubRepoItem,
   GraphResponse,
   GuidedTour,
   HealthResponse,
@@ -36,6 +37,7 @@ export class ApiError extends Error {
 }
 
 let cachedRuntimeBaseUrl: string | null = null;
+let cachedRuntimeIncludeCreds: boolean = false;
 let onUnauthorizedCallback: ((message: string) => void) | null = null;
 
 export function registerUnauthorizedHandler(cb: (message: string) => void): void {
@@ -51,25 +53,33 @@ export async function loadRuntimeConfig(): Promise<ConnectionConfig> {
   if (cachedRuntimeBaseUrl === null) {
     if (isLocalHostname()) {
       cachedRuntimeBaseUrl = '';
+      cachedRuntimeIncludeCreds = false;
     } else {
       try {
         const resp = await fetch(`${import.meta.env.BASE_URL}config.json`, {
           cache: 'no-store',
         });
         if (resp.ok) {
-          const parsed = (await resp.json()) as { apiBaseUrl?: string };
+          const parsed = (await resp.json()) as {
+            apiBaseUrl?: string;
+            includeCredentials?: boolean;
+          };
           cachedRuntimeBaseUrl = (parsed.apiBaseUrl || '').replace(/\/+$/, '');
+          cachedRuntimeIncludeCreds = Boolean(parsed.includeCredentials);
         } else {
           cachedRuntimeBaseUrl = '';
+          cachedRuntimeIncludeCreds = false;
         }
       } catch {
         cachedRuntimeBaseUrl = '';
+        cachedRuntimeIncludeCreds = false;
       }
     }
   }
 
   const savedBase = localStorage.getItem(KEY_BASE_URL);
-  const savedCf = localStorage.getItem(KEY_CF_CREDS) === 'true';
+  const savedCfRaw = localStorage.getItem(KEY_CF_CREDS);
+  const savedCf = savedCfRaw !== null ? savedCfRaw === 'true' : cachedRuntimeIncludeCreds;
   const rememberToken = localStorage.getItem(KEY_REMEMBER) === 'true';
   const savedToken = rememberToken
     ? localStorage.getItem(KEY_TOKEN) || ''
@@ -100,6 +110,7 @@ export function saveConnectionConfig(cfg: ConnectionConfig): void {
 
 export function getActiveConnectionConfig(): ConnectionConfig {
   const savedBase = localStorage.getItem(KEY_BASE_URL);
+  const savedCfRaw = localStorage.getItem(KEY_CF_CREDS);
   const rememberToken = localStorage.getItem(KEY_REMEMBER) === 'true';
   const apiToken = rememberToken
     ? localStorage.getItem(KEY_TOKEN) || ''
@@ -107,7 +118,8 @@ export function getActiveConnectionConfig(): ConnectionConfig {
   return {
     apiBaseUrl: (savedBase !== null ? savedBase : cachedRuntimeBaseUrl || '').replace(/\/+$/, ''),
     apiToken,
-    includeCredentials: localStorage.getItem(KEY_CF_CREDS) === 'true',
+    includeCredentials:
+      savedCfRaw !== null ? savedCfRaw === 'true' : cachedRuntimeIncludeCreds,
     rememberToken,
   };
 }
@@ -278,6 +290,8 @@ export const api = {
 
   listRepos: (workspaceId: string) =>
     apiFetch<RepositoryResponse[]>(`/api/workspaces/${workspaceId}/repos`),
+
+  listGitHubRepos: () => apiFetch<GitHubRepoItem[]>('/api/github/repos'),
 
   addRepoJson: (
     workspaceId: string,

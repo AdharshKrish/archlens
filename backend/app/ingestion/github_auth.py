@@ -186,6 +186,74 @@ class GitHubAppAuthenticator:
         with httpx.Client(timeout=15.0) as client:
             return self._exchange_installation_token(owner, repo, jwt_token, client)
 
+    def list_accessible_repositories(self) -> list[dict[str, Any]]:
+        """List all repositories accessible across installations of this GitHub App."""
+        if not self.app_id:
+            raise GitHubAuthError("GitHub App ID is not configured on the server.", status_code=400)
+        pem = self._resolve_pem()
+        jwt_token = self.mint_jwt(self.app_id, pem)
+        jwt_headers = {
+            "Authorization": f"Bearer {jwt_token}",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": _GITHUB_API_VERSION,
+        }
+
+        def _fetch(client: httpx.Client) -> list[dict[str, Any]]:
+            inst_resp = client.get(f"{_GITHUB_API_BASE}/app/installations", headers=jwt_headers)
+            if inst_resp.status_code >= 400:
+                raise GitHubAuthError(
+                    f"Failed to list GitHub App installations (HTTP {inst_resp.status_code}).",
+                    status_code=403 if inst_resp.status_code in (401, 403) else 400,
+                )
+            installations = inst_resp.json()
+            repos_by_name: dict[str, dict[str, Any]] = {}
+            for inst in installations:
+                inst_id = inst.get("id")
+                if inst_id is None:
+                    continue
+                tok_resp = client.post(
+                    f"{_GITHUB_API_BASE}/app/installations/{inst_id}/access_tokens",
+                    headers=jwt_headers,
+                )
+                if tok_resp.status_code >= 400:
+                    continue
+                inst_token = str(tok_resp.json()["token"])
+                repo_headers = {
+                    "Authorization": f"Bearer {inst_token}",
+                    "Accept": "application/vnd.github+json",
+                    "X-GitHub-Api-Version": _GITHUB_API_VERSION,
+                }
+                page = 1
+                while page <= 10:
+                    r_resp = client.get(
+                        f"{_GITHUB_API_BASE}/installation/repositories",
+                        params={"per_page": 100, "page": page},
+                        headers=repo_headers,
+                    )
+                    if r_resp.status_code >= 400:
+                        break
+                    batch = r_resp.json().get("repositories", [])
+                    for item in batch:
+                        full_name = str(item.get("full_name", "")).strip()
+                        if not full_name:
+                            continue
+                        repos_by_name[full_name] = {
+                            "full_name": full_name,
+                            "private": bool(item.get("private", True)),
+                            "default_branch": str(item.get("default_branch") or "main"),
+                            "description": str(item.get("description") or ""),
+                            "html_url": str(item.get("html_url") or f"https://github.com/{full_name}"),
+                        }
+                    if len(batch) < 100:
+                        break
+                    page += 1
+            return [repos_by_name[k] for k in sorted(repos_by_name.keys(), key=str.lower)]
+
+        if self._http_client is not None:
+            return _fetch(self._http_client)
+        with httpx.Client(timeout=20.0) as client:
+            return _fetch(client)
+
     def test_auth(self, owner: str, repo: str) -> tuple[bool, str, int | None]:
         """Verify GitHub App credentials without persisting secrets or tokens."""
         try:

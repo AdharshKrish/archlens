@@ -58,9 +58,18 @@ export function ConnectionModal() {
         workspaceCount: workspaces.length,
       });
     } catch (err) {
+      let message = err instanceof Error ? err.message : 'Connection test failed.';
+      if (
+        candidateCfg.includeCredentials &&
+        (message.toLowerCase().includes('network error') ||
+          message.toLowerCase().includes('failed to fetch'))
+      ) {
+        message +=
+          ' If behind Cloudflare Access, open the backend /api/health URL once in a new tab to sign in and ensure Cloudflare Access CORS has Bypass OPTIONS + SameSite=None enabled.';
+      }
       setTestResult({
         ok: false,
-        message: err instanceof Error ? err.message : 'Connection test failed.',
+        message,
       });
     } finally {
       setTesting(false);
@@ -180,6 +189,7 @@ export function ConnectionModal() {
                   <span>gh CLI: {testResult.health.gh_cli_available ? 'OK' : 'Missing'}</span>
                   <span>sqlite-vec: {testResult.health.sqlite_vec_available ? 'Active' : 'NumPy fallback'}</span>
                   <span>Auth required: {testResult.health.auth_required ? 'Yes' : 'No'}</span>
+                  <span>GitHub App: {testResult.health.github_app_configured ? 'Configured' : 'Manual'}</span>
                 </div>
               )}
             </div>

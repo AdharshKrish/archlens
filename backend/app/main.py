@@ -7,6 +7,8 @@ import shutil
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+from pathlib import Path
+
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -57,11 +59,13 @@ app.add_middleware(
         "X-API-Key",
         "CF-Access-Client-Id",
         "CF-Access-Client-Secret",
+        "CF-Access-Jwt-Assertion",
     ],
 )
 
 _auth_deps = [Depends(require_api_token)]
 app.include_router(workspaces.router, dependencies=_auth_deps)
+app.include_router(workspaces.github_router, dependencies=_auth_deps)
 app.include_router(graph.router, dependencies=_auth_deps)
 app.include_router(files.router, dependencies=_auth_deps)
 app.include_router(chat.router, dependencies=_auth_deps)
@@ -73,6 +77,12 @@ async def health_check() -> HealthResponse:
     """Unauthenticated health probe exposing only non-sensitive booleans."""
     gateway = AgyGatewayClient()
     reachable = await gateway.check_health(timeout=2.0)
+    gh_pem_raw = settings.GITHUB_APP_PRIVATE_KEY_PATH.strip()
+    gh_app_configured = bool(
+        settings.GITHUB_APP_ID.strip()
+        and gh_pem_raw
+        and Path(gh_pem_raw).expanduser().is_file()
+    )
     return HealthResponse(
         status="ok",
         gh_cli_available=shutil.which("gh") is not None,
@@ -80,6 +90,7 @@ async def health_check() -> HealthResponse:
         auth_required=bool(get_expected_token()),
         agy_gateway_reachable=reachable,
         llm_configured=gateway.is_configured,
+        github_app_configured=gh_app_configured,
     )
 
 
