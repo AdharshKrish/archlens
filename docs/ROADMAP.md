@@ -2,10 +2,8 @@
 
 Last updated: **2026-12-31**  
 Repository: [`AdharshKrish/archlens`](https://github.com/AdharshKrish/archlens) (branch `main`)  
-Production Backend: `archlens-backend.service` (user `systemd`, `127.0.0.1:8789`, `active`)  
-Planned Public Endpoints:
-- Frontend (GitHub Pages): `https://adharshkrish.github.io/archlens/`
-- Backend API (Cloudflare Tunnel): `https://archlens-api.kanini.online`
+Production Service: `archlens-backend.service` (user `systemd`, `127.0.0.1:8789`, serves both SPA & `/api/*`)  
+Public Endpoint (Cloudflare Tunnel): `https://archlens.kanini.online`
 
 ---
 
@@ -19,8 +17,7 @@ Planned Public Endpoints:
 | GitHub App Auth & Vault Integration | **Done** | Vault-backed PEM (`0600`), `GET /api/github/repos` discovered 38 repos (6 private) |
 | Frontend SPA (Dual-Perspective + Overlays + Chat) | **Done** | React 19, `@xyflow/react`, `elkjs` bundled, Tailwind v3, `cmdk`, `html-to-image` |
 | Headless Playwright Visual & Functional QA | **Done** | 0 `pageerror`, 0 `5xx`, 0 post-connect `console.error` across all views & drawers |
-| Deployment Artifacts & GitHub Push | **Done** | Commits `c098cb4` & `ed8f475` pushed to `AdharshKrish/archlens`; Pages workflow ready |
-| GitHub Pages & Cloudflare Tunnel Activation | **Pending (manual)** | 2 dashboard clicks remaining (see checklist below) |
+| Single-Origin Self-Hosted Deployment (Cloudflare Tunnel) | **Done** | FastAPI serves built `frontend/dist/` + `/api/*` at `https://archlens.kanini.online`; GitHub Pages dropped |
 
 ---
 
@@ -69,14 +66,20 @@ Planned Public Endpoints:
   - `AdharshKrish/Spring-Weather-API`: **5 nodes** (1 technical), **3 edges**, **0 drift**, **1 feature**, **3 tours**.
 - Secret audit clean; created public repository `AdharshKrish/archlens` and pushed `main` (`ed8f475`).
 
+### Single-Origin Server + Cloudflare Tunnel Pivot
+- Replaced split GitHub Pages + `archlens-api.kanini.online` architecture with single-origin hosting at `https://archlens.kanini.online` matching `hq.kanini.online` and `quant.kanini.online`.
+- Added `FRONTEND_DIST_DIR` setting (`config.py`) and safe SPA static file serving with cache headers (`no-store` for `index.html`/`config.json`, `immutable` for `/assets/*`), API route isolation, and path-traversal blocking (`main.py`).
+- Switched `frontend/public/config.json` to `{"apiBaseUrl": "", "includeCredentials": true}` and `vite.config.ts` default `base` to `'/'`.
+- Removed `.github/workflows/deploy-pages.yml` and updated `CORS_ORIGINS`, systemd unit description, tunnel template, and docs.
+- Configured Cloudflare Tunnel ingress (`archlens.kanini.online` → `http://127.0.0.1:8789`) and proxied DNS CNAME via `cf` CLI.
+- **Verification**: `15/15` backend tests passing (added `test_spa_static_serving_and_api_isolation`), clean `tsc --noEmit` + Vite build, and live HTTPS checks (`200` on `/`, `/config.json`, `/assets/*.js`, `/api/health`, `/api/auth/verify`; `401` on unauthenticated `/api/workspaces`).
+
 ---
 
-## Remaining Manual Activation Checklist
+## Optional / Post-Launch Actions
 
-- [ ] **Enable GitHub Pages**: In `AdharshKrish/archlens` → **Settings → Pages**, set **Source** to **GitHub Actions** and confirm **Deploy Frontend to GitHub Pages** succeeds at `https://adharshkrish.github.io/archlens/`.
-- [ ] **Expose Backend via Cloudflare Tunnel**: In **Cloudflare Zero Trust → Networks → Tunnels → (active tunnel) → Public Hostname**, map `archlens-api.kanini.online` → `HTTP` `127.0.0.1:8789`.
-- [ ] **Optional Cloudflare Access CORS Setting**: If placing `archlens-api.kanini.online` behind Cloudflare Zero Trust Access, enable **Bypass OPTIONS requests to origin** under `Access → Applications → Advanced settings → CORS` and ensure cookie `SameSite=None` is set.
-- [ ] **First Browser Sign-In**: Open `https://adharshkrish.github.io/archlens/`, click the top-right **Connection Pill**, enter `ARCHLENS_API_TOKEN` from `/home/ask/archlens/.env`, and click **Test Connection**.
+- [ ] **First Browser Sign-In**: Open `https://archlens.kanini.online`, click the top-right **Connection Pill**, enter `ARCHLENS_API_TOKEN` from `/home/ask/archlens/.env`, and click **Test Connection**.
+- [ ] **Optional Cloudflare Zero Trust Access**: If you want SSO in front of the SPA HTML/assets (matching `hq.kanini.online` / `quant.kanini.online`), add a self-hosted Access application for `archlens.kanini.online` (no CORS/OPTIONS bypass needed with same-origin hosting).
 - [ ] **Ingest Remaining Private Repos (Optional)**: `ask-mobile-ios-builder`, `ASK-Video-Encoder`, `ptu`, and `quantdesk` are already visible in the one-click picker.
 
 ---

@@ -1,5 +1,5 @@
 [Unit]
-Description=ArchLens FastAPI Backend (bound to 127.0.0.1:8789 for Cloudflare Tunnel)
+Description=ArchLens Server (FastAPI + built SPA on 127.0.0.1:8789 for Cloudflare Tunnel)
 After=network-online.target agy-gateway.service
 Wants=network-online.target
 

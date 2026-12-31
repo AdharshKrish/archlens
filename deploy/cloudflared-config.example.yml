@@ -1,23 +1,16 @@
 # ArchLens Cloudflare Tunnel Ingress Template
-# Copy to ~/.cloudflared/config.yml (or /etc/cloudflared/config.yml) and replace placeholders.
+# Copy to ~/.cloudflared/config.yml (or configure in Cloudflare Zero Trust / `cf tunnels config update`).
 #
-# Recommended Auth Mode (Default):
-#   Cloudflare Tunnel -> FastAPI (127.0.0.1:8789) protected by ARCHLENS_API_TOKEN Bearer auth
-#   and strict CORS_ORIGINS=https://<your-github-username>.github.io in .env.
-#
-# Optional Cloudflare Zero Trust Access Mode:
-#   If you additionally place archlens-api.kanini.online behind Cloudflare Access:
-#   1. In Zero Trust -> Access -> Applications -> Your App -> Advanced settings -> CORS,
-#      enable "Bypass OPTIONS requests to origin" so browser preflight requests succeed.
-#   2. In the ArchLens web UI Connection Modal, enable "Cloudflare Access Cookie Mode"
-#      so fetch() sends credentials: 'include'.
+# Single-Origin Deployment (Default):
+#   Cloudflare Tunnel -> FastAPI (127.0.0.1:8789) serving BOTH the built React SPA
+#   (frontend/dist) and /api/* endpoints from https://archlens.kanini.online.
+#   Protected by ARCHLENS_API_TOKEN Bearer auth (and optionally Cloudflare Zero Trust Access).
+#   Because frontend and API share the same origin, no cross-origin CORS or OPTIONS bypass is required.
 
 tunnel: YOUR_TUNNEL_UUID
 credentials-file: /etc/cloudflared/YOUR_TUNNEL_UUID.json
 
 ingress:
-  - hostname: archlens-api.kanini.online
+  - hostname: archlens.kanini.online
     service: http://127.0.0.1:8789
-    originRequest:
-      noTLSVerify: true
   - service: http_status:404

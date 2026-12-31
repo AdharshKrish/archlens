@@ -65,7 +65,7 @@ export function ConnectionModal() {
           message.toLowerCase().includes('failed to fetch'))
       ) {
         message +=
-          ' If behind Cloudflare Access, open the backend /api/health URL once in a new tab to sign in and ensure Cloudflare Access CORS has Bypass OPTIONS + SameSite=None enabled.';
+          ' If behind Cloudflare Access, reload the page or open /api/health once in a new tab to refresh your Cloudflare Access session.';
       }
       setTestResult({
         ok: false,
@@ -128,7 +128,7 @@ export function ConnectionModal() {
               type="text"
               value={baseUrl}
               onChange={(e) => setBaseUrl(e.target.value)}
-              placeholder="Leave empty for local Vite /api proxy, or https://archlens-api.kanini.online"
+              placeholder="Leave empty for same-origin /api (default), or enter custom backend URL"
               className="w-full rounded-lg border border-borderSubtle bg-canvas px-3 py-2 font-mono text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
             />
           </div>

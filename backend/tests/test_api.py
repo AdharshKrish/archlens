@@ -25,7 +25,7 @@ def test_full_api_lifecycle_auth_and_cors(
 ) -> None:
     monkeypatch.setattr(settings, "DATA_DIR", str(tmp_path))
     monkeypatch.setattr(settings, "ARCHLENS_API_TOKEN", TOKEN)
-    monkeypatch.setattr(settings, "CORS_ORIGINS", "https://example.github.io,http://localhost:5173")
+    monkeypatch.setattr(settings, "CORS_ORIGINS", "https://archlens.kanini.online,http://localhost:5173")
 
     with TestClient(app) as client:
         # 1. Unauthenticated /api/health works; protected endpoint rejects missing token
@@ -161,3 +161,50 @@ def test_full_api_lifecycle_auth_and_cors(
         assert deleted.status_code == 200
         assert deleted.json() == {"deleted": True}
         assert client.get("/api/workspaces", headers=AUTH_HEADERS).json() == []
+
+
+def test_spa_static_serving_and_api_isolation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    dist_dir = tmp_path / "dist"
+    assets_dir = dist_dir / "assets"
+    assets_dir.mkdir(parents=True)
+    (dist_dir / "index.html").write_text("<!doctype html><title>ArchLens SPA</title>", encoding="utf-8")
+    (dist_dir / "config.json").write_text('{"apiBaseUrl":"","includeCredentials":true}', encoding="utf-8")
+    (assets_dir / "app-abc123.js").write_text("console.log('ok');", encoding="utf-8")
+    (tmp_path / "secret.txt").write_text("top-secret", encoding="utf-8")
+
+    monkeypatch.setattr(settings, "DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setattr(settings, "ARCHLENS_API_TOKEN", TOKEN)
+    monkeypatch.setattr(settings, "FRONTEND_DIST_DIR", str(dist_dir))
+
+    with TestClient(app) as client:
+        root = client.get("/")
+        assert root.status_code == 200
+        assert "ArchLens SPA" in root.text
+        assert root.headers.get("cache-control") == "no-store"
+
+        cfg = client.get("/config.json")
+        assert cfg.status_code == 200
+        assert cfg.json()["apiBaseUrl"] == ""
+        assert cfg.headers.get("cache-control") == "no-store"
+
+        asset = client.get("/assets/app-abc123.js")
+        assert asset.status_code == 200
+        assert "immutable" in asset.headers.get("cache-control", "")
+
+        missing_asset = client.get("/assets/does-not-exist.js")
+        assert missing_asset.status_code == 404
+
+        missing_api = client.get("/api/nonexistent", headers=AUTH_HEADERS)
+        assert missing_api.status_code == 404
+        assert "application/json" in missing_api.headers.get("content-type", "")
+
+        spa_fallback = client.get("/some/client/route")
+        assert spa_fallback.status_code == 200
+        assert "ArchLens SPA" in spa_fallback.text
+
+        traversal = client.get("/%2e%2e/secret.txt")
+        assert traversal.status_code in (403, 404)
+        assert "top-secret" not in traversal.text

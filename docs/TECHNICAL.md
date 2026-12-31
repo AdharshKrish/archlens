@@ -8,20 +8,20 @@ For end-user workflows and UI instructions, see [USER_GUIDE.md](USER_GUIDE.md). 
 
 ## 1. System Architecture
 
-ArchLens uses a split-architecture design so the static SPA can be hosted publicly on **GitHub Pages** while all repository cloning, private credentials, SQLite storage, and LLM calls remain strictly inside a private **Ubuntu host** behind **Cloudflare Tunnel**.
+ArchLens uses a **single-origin self-hosted** design: the FastAPI server on the **Ubuntu host** (`127.0.0.1:8789`) serves both the compiled React SPA (`frontend/dist/`) and the `/api/*` endpoints behind a single **Cloudflare Tunnel** hostname (`https://archlens.kanini.online`). All repository cloning, private credentials, SQLite storage, and LLM calls remain strictly inside the host.
 
 ```mermaid
 flowchart LR
   subgraph Public["Public Web (Browser)"]
-    UI["ArchLens SPA<br/>(React 19 + Vite + React Flow)<br/>GitHub Pages"]
+    UI["ArchLens SPA<br/>(React 19 + Vite + React Flow)<br/>Same-Origin"]
   end
 
   subgraph Edge["Cloudflare Edge"]
-    CF["Cloudflare Tunnel<br/>archlens-api.kanini.online<br/>(+ optional Zero Trust Access)"]
+    CF["Cloudflare Tunnel<br/>archlens.kanini.online<br/>(+ optional Zero Trust Access)"]
   end
 
   subgraph Host["Ubuntu Server (127.0.0.1 only)"]
-    API["FastAPI Backend<br/>127.0.0.1:8789<br/>(archlens-backend.service)"]
+    API["FastAPI Backend + Static SPA<br/>127.0.0.1:8789<br/>(archlens-backend.service)"]
     DB[("SQLite WAL<br/>FTS5 + sqlite-vec/NumPy<br/>/home/ask/archlens/data/archlens.db")]
     SECRETS[("Secrets Dir (0700)<br/>GitHub App .pem (0600)")]
     CLONES[("Shallow Repo Clones<br/>data/clones/")]
@@ -58,10 +58,9 @@ archlens/
 ├── .env.example                          # Safe environment template (no secrets)
 ├── .gitignore                            # Excludes .env, *.pem, data/, *.db*, .venv/, node_modules/, dist/
 ├── README.md                             # Project landing page & quick start
-├── .github/workflows/deploy-pages.yml    # GitHub Pages build & deploy (VITE_BASE_PATH="./")
 ├── deploy/
 │   ├── archlens-backend.service          # User systemd unit bound to 127.0.0.1:8789
-│   └── cloudflared-config.example.yml    # Tunnel ingress template + CF Access CORS notes
+│   └── cloudflared-config.example.yml    # Single-origin tunnel ingress template
 ├── docs/
 │   ├── ROADMAP.md                        # Progress tracker, activation checklist & roadmap
 │   ├── TECHNICAL.md                      # This file (architecture, schema, API, ops)
@@ -271,10 +270,10 @@ Every route except `GET /api/health` requires `Authorization: Bearer <ARCHLENS_A
 
 ## 7. Frontend Architecture
 
-- **GitHub Pages compatibility**: `vite.config.ts` sets `base: process.env.VITE_BASE_PATH || './'`; no `BrowserRouter`.
+- **Single-origin SPA serving**: `vite.config.ts` defaults to `base: process.env.VITE_BASE_PATH || '/'` and FastAPI serves `frontend/dist/` directly (`no-store` on `index.html` and `config.json`, `immutable` on `/assets/*`); no `BrowserRouter`.
 - **Runtime config precedence** (`src/api/client.ts`):
   - On `localhost` / `127.0.0.1`: defaults to empty `apiBaseUrl` (uses Vite `/api` proxy to `127.0.0.1:8789`) and `includeCredentials: false`.
-  - On non-local hosts (e.g., GitHub Pages): fetches `${import.meta.env.BASE_URL}config.json` (`apiBaseUrl`, `includeCredentials`).
+  - On non-local hosts (e.g., `archlens.kanini.online`): fetches `${import.meta.env.BASE_URL}config.json` (`{"apiBaseUrl": "", "includeCredentials": true}`) so API calls remain same-origin.
   - `localStorage` overrides (`archlens_api_base_url`, `archlens_cf_credentials`) win over defaults.
   - API token lives in `sessionStorage` by default, or `localStorage` when "Remember token on this browser" is checked.
 - **ELKjs layout** (`src/utils/elkLayout.ts`): Imports `ELK from 'elkjs/lib/elk.bundled.js'` to avoid Vite worker failures. Uses `DOWN` + `INCLUDE_CHILDREN` hierarchy for `system`, `RIGHT` layered layout for `data_flow`/`api_map`/`journeys`, dynamic table height (`max(88, 64 + cols * 24)`) for `erd`, and emits parent nodes before children for React Flow.
@@ -289,7 +288,7 @@ Every route except `GET /api/health` requires `Authorization: Bearer <ARCHLENS_A
 | Variable | Default | Production Purpose |
 | :--- | :--- | :--- |
 | `ARCHLENS_API_TOKEN` | `""` | Strong Bearer secret protecting all `/api/*` routes |
-| `CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | `https://adharshkrish.github.io,http://localhost:5173` |
+| `CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | `https://archlens.kanini.online,http://localhost:5173` |
 | `AGY_GATEWAY_URL` | `http://127.0.0.1:8787/v1` | Local `agy-gateway` OpenAI-compatible base URL |
 | `AGY_GATEWAY_API_KEY` | `""` | Key matching `/home/ask/agy-gateway/.env` |
 | `AGY_MODEL` | `default` | Active model ID from `/v1/models` (prod uses `gemini-helium-medium`) |
@@ -298,6 +297,7 @@ Every route except `GET /api/health` requires `Authorization: Bearer <ARCHLENS_A
 | `EMBEDDING_BASE_URL` | `http://127.0.0.1:11434/v1` | Ollama OpenAI-compatible embeddings URL |
 | `EMBEDDING_MODEL` | `nomic-embed-text` | Embedding model name |
 | `DATA_DIR` | `./data` | Use absolute `/home/ask/archlens/data` under systemd |
+| `FRONTEND_DIST_DIR` | `""` (defaults to `../frontend/dist`) | Optional override for built SPA directory |
 | `GITHUB_APP_ID` | `""` | Server default GitHub App ID (sourced from Vault) |
 | `GITHUB_APP_PRIVATE_KEY_PATH` | `""` | Path to `0600` `.pem` file |
 
@@ -311,23 +311,26 @@ curl -sf http://127.0.0.1:8789/api/health
 ```
 
 ### Cloudflare Tunnel & Zero Trust Access
-The host runs a **Dashboard-managed** `cloudflared` daemon (`/etc/cloudflared/token`).
-- Map Public Hostname `archlens-api.kanini.online` → `HTTP` `127.0.0.1:8789`.
-- If protected by Cloudflare Zero Trust Access: enable **Bypass OPTIONS requests to origin** under `Access → Applications → Advanced settings → CORS` and configure cookie `SameSite=None`. `frontend/public/config.json` already ships `"includeCredentials": true`.
+The host runs a remotely managed `cloudflared` daemon (`/etc/cloudflared/token`).
+- Public Hostname `archlens.kanini.online` (proxied CNAME → `<tunnel-id>.cfargotunnel.com`) routes to `HTTP` `http://127.0.0.1:8789`, serving both the SPA and `/api/*` from the same origin.
+- If protected by Cloudflare Zero Trust Access, no cross-origin CORS or OPTIONS bypass is required because frontend and API share the same origin. `frontend/public/config.json` ships `"apiBaseUrl": ""` and `"includeCredentials": true`.
 
-### GitHub Pages CI/CD
-`.github/workflows/deploy-pages.yml` runs on pushes to `main` touching `frontend/**` or the workflow file (and via `workflow_dispatch`). It builds `frontend/` with Node 20 and `VITE_BASE_PATH: './'` and deploys `frontend/dist` via `actions/configure-pages@v5`, `actions/upload-pages-artifact@v5`, and `actions/deploy-pages@v4`.
+### Rebuilding & Updating the Deployed App
+```bash
+cd /home/ask/archlens/frontend && npm ci && npm run build
+systemctl --user restart archlens-backend
+```
 
 ---
 
 ## 9. Testing & Verification
 
 ```bash
-# Backend unit & integration tests (14 tests)
+# Backend unit & integration tests (15 tests)
 cd /home/ask/archlens/backend && .venv/bin/pytest -v
 
-# Frontend typecheck & GitHub Pages production build
-cd /home/ask/archlens/frontend && npx tsc --noEmit && VITE_BASE_PATH="./" npm run build
+# Frontend typecheck & production build
+cd /home/ask/archlens/frontend && npx tsc --noEmit && npm run build
 ```
 
 Test suites:

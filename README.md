@@ -1,6 +1,6 @@
 # ArchLens
 
-**Unified Dual-Perspective Codebase Visualizer** — static React + TypeScript SPA on **GitHub Pages** backed by an Ubuntu **FastAPI** engine connected locally to **`agy-gateway`** (`http://127.0.0.1:8787/v1`).
+**Unified Dual-Perspective Codebase Visualizer** — single-origin React + TypeScript SPA served directly by an Ubuntu **FastAPI** engine behind **Cloudflare Tunnel** (`https://archlens.kanini.online`), connected locally to **`agy-gateway`** (`http://127.0.0.1:8787/v1`).
 
 ArchLens ingests local folders or GitHub repositories (public or private via GitHub App + `gh` CLI), runs hybrid **Docs → Static AST/SQL → Multi-Repo Stitch → Drift Detection → LLM Synthesis** analysis, and provides:
 - **Technical Architecture View**: System & Layers (C4 collapse/expand), Data Flow, API & Events, Database ERD, Auth Lens, Drift Badges, Blast-Radius Impact, and Request Path Tracer.
@@ -21,9 +21,9 @@ ArchLens ingests local folders or GitHub repositories (public or private via Git
 
 ## Current Status
 
-- **Backend**: Live on `127.0.0.1:8789` via user systemd (`archlens-backend.service`), connected to `agy-gateway` (`gemini-helium-medium`) and Vault-backed GitHub App (`github_app_configured: true`, 38 accessible repos / 6 private discovered).
-- **Tests & QA**: `14/14` backend pytest passing, `tsc --noEmit` + Vite GitHub Pages build clean, headless Playwright QA passed with `0` page/5xx/post-connect console errors.
-- **Remaining manual steps**: Set GitHub Pages source to **GitHub Actions** (`Settings → Pages`) and add Cloudflare Tunnel Public Hostname `archlens-api.kanini.online` → `http://127.0.0.1:8789`. See [ROADMAP.md](docs/ROADMAP.md#remaining-manual-activation-checklist).
+- **Server & Tunnel**: Live at `https://archlens.kanini.online` → Cloudflare Tunnel → `127.0.0.1:8789` (`archlens-backend.service`, serving both the built SPA and `/api/*` from the same origin).
+- **Integrations**: Connected to `agy-gateway` (`gemini-helium-medium`) and Vault-backed GitHub App (`github_app_configured: true`, 38 accessible repos / 6 private discovered).
+- **Tests & QA**: Backend pytest suite passing, `tsc --noEmit` + Vite production build clean, headless Playwright QA passed with `0` page/5xx/post-connect console errors. See [ROADMAP.md](docs/ROADMAP.md).
 
 ---
 
@@ -58,9 +58,9 @@ npm run dev
 On `localhost`, the frontend automatically uses Vite's `/api` proxy to `http://127.0.0.1:8789`.
 
 ### Production Deployment Summary
-1. **Ubuntu Server**: Configure `/home/ask/archlens/.env` (mode `0600`), install `deploy/archlens-backend.service` under `~/.config/systemd/user/`, and run `systemctl --user enable --now archlens-backend`.
-2. **GitHub App (optional for private repos)**: Minimal permissions (`Contents: Read-only`, `Metadata: Read-only`). Configure `GITHUB_APP_ID` + `GITHUB_APP_PRIVATE_KEY_PATH` in `.env` to unlock `GET /api/github/repos` and the one-click repo picker in the UI.
-3. **Cloudflare Tunnel**: Route `archlens-api.kanini.online` → `http://127.0.0.1:8789`. If using Cloudflare Zero Trust Access, enable **Bypass OPTIONS requests to origin** under `Access → Applications → Advanced settings → CORS`. `frontend/public/config.json` ships `"includeCredentials": true`.
-4. **GitHub Pages**: Set **Settings → Pages → Source** to **GitHub Actions**; `.github/workflows/deploy-pages.yml` builds `frontend/` with `VITE_BASE_PATH: "./"` and deploys `frontend/dist`.
+1. **Build Frontend**: Run `cd frontend && npm ci && npm run build` to populate `frontend/dist/`.
+2. **Ubuntu Server**: Configure `/home/ask/archlens/.env` (mode `0600`), install `deploy/archlens-backend.service` under `~/.config/systemd/user/`, and run `systemctl --user enable --now archlens-backend`. FastAPI automatically serves `frontend/dist/` and `/api/*` from `127.0.0.1:8789`.
+3. **GitHub App (optional for private repos)**: Minimal permissions (`Contents: Read-only`, `Metadata: Read-only`). Configure `GITHUB_APP_ID` + `GITHUB_APP_PRIVATE_KEY_PATH` in `.env` to unlock `GET /api/github/repos` and the one-click repo picker in the UI.
+4. **Cloudflare Tunnel**: Route `archlens.kanini.online` → `http://127.0.0.1:8789` with a proxied CNAME to the tunnel. Same-origin serving removes cross-origin CORS and OPTIONS preflight setup even if Cloudflare Zero Trust Access is enabled. `frontend/public/config.json` ships `"apiBaseUrl": ""` and `"includeCredentials": true`.
 
 Full operational details, API contract, and troubleshooting live in [docs/TECHNICAL.md](docs/TECHNICAL.md).

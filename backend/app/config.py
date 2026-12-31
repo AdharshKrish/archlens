@@ -30,6 +30,7 @@ class Settings(BaseSettings):
     EMBEDDING_MODEL: str = "nomic-embed-text"
 
     DATA_DIR: str = "./data"
+    FRONTEND_DIST_DIR: str = ""
 
     GITHUB_APP_ID: str = ""
     GITHUB_APP_PRIVATE_KEY_PATH: str = ""
@@ -58,6 +59,13 @@ class Settings(BaseSettings):
     def clones_dir(self) -> Path:
         """Directory storing shallow repository clones."""
         return self.data_path / "clones"
+
+    @property
+    def frontend_dist_path(self) -> Path:
+        """Resolved directory containing the built React SPA (frontend/dist)."""
+        if self.FRONTEND_DIST_DIR.strip():
+            return Path(self.FRONTEND_DIST_DIR).expanduser().resolve()
+        return (Path(__file__).resolve().parent.parent.parent / "frontend" / "dist").resolve()
 
     @property
     def agy_health_url(self) -> str:
