@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Background,
+  ControlButton,
   Controls,
   MarkerType,
   MiniMap,
@@ -17,6 +18,7 @@ import {
   Code2,
   Expand,
   Loader2,
+  Maximize2,
   MessageSquare,
   Minus,
   Plus,
@@ -82,8 +84,70 @@ function edgeStrokeColor(edge: GraphEdgeData, authLens: boolean, isHighlighted: 
   }
 }
 
+function computeLayoutBounds(nodes: Node<Record<string, unknown>>[]): {
+  minX: number;
+  minY: number;
+  width: number;
+  height: number;
+} | null {
+  if (nodes.length === 0) return null;
+  const byId = new Map<string, Node<Record<string, unknown>>>();
+  for (const n of nodes) byId.set(n.id, n);
+
+  const absPosCache = new Map<string, { x: number; y: number }>();
+  const getAbsPos = (n: Node<Record<string, unknown>>): { x: number; y: number } => {
+    const cached = absPosCache.get(n.id);
+    if (cached) return cached;
+    let x = n.position.x;
+    let y = n.position.y;
+    if (n.parentId) {
+      const parent = byId.get(n.parentId);
+      if (parent) {
+        const pp = getAbsPos(parent);
+        x += pp.x;
+        y += pp.y;
+      }
+    }
+    const pos = { x, y };
+    absPosCache.set(n.id, pos);
+    return pos;
+  };
+
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const n of nodes) {
+    const p = getAbsPos(n);
+    const w =
+      typeof n.width === 'number'
+        ? n.width
+        : typeof n.style?.width === 'number'
+          ? n.style.width
+          : n.measured?.width ?? 232;
+    const h =
+      typeof n.height === 'number'
+        ? n.height
+        : typeof n.style?.height === 'number'
+          ? n.style.height
+          : n.measured?.height ?? 76;
+    minX = Math.min(minX, p.x);
+    minY = Math.min(minY, p.y);
+    maxX = Math.max(maxX, p.x + w);
+    maxY = Math.max(maxY, p.y + h);
+  }
+  if (!Number.isFinite(minX)) return null;
+  return {
+    minX,
+    minY,
+    width: Math.max(1, maxX - minX),
+    height: Math.max(1, maxY - minY),
+  };
+}
+
 function GraphCanvasInner() {
-  const { fitView } = useReactFlow();
+  const { fitView, setViewport } = useReactFlow();
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const {
     activeWorkspaceId,
     viewMode,
@@ -181,6 +245,31 @@ function GraphCanvasInner() {
     };
   }, [rawNodes, rawEdges, subView, collapsedIds, isSwimlaneMode]);
 
+  const fitLayoutToWidth = useCallback(
+    (duration = 240) => {
+      const el = containerRef.current;
+      const bounds = computeLayoutBounds(layoutNodes);
+      if (!el || !bounds) return;
+      const cw = el.clientWidth;
+      const ch = el.clientHeight;
+      if (cw <= 0 || ch <= 0) return;
+
+      const padX = 28;
+      const padTop = 20;
+      const availW = Math.max(100, cw - padX * 2);
+      const zoom = Math.min(1.05, Math.max(0.25, availW / bounds.width));
+      const x = (cw - bounds.width * zoom) / 2 - bounds.minX * zoom;
+      const scaledH = bounds.height * zoom;
+      const y =
+        scaledH > ch - padTop * 2
+          ? padTop - bounds.minY * zoom
+          : (ch - scaledH) / 2 - bounds.minY * zoom;
+
+      void setViewport({ x, y, zoom }, { duration });
+    },
+    [layoutNodes, setViewport]
+  );
+
   useEffect(() => {
     if (pendingFocusNodeIds.length > 0) return;
     if (graphLoading || layouting || layoutState.sourceRawNodes !== rawNodes || layoutNodes.length === 0) {
@@ -189,12 +278,7 @@ function GraphCanvasInner() {
     if (lastFitKeyRef.current === currentFitKey) return;
     lastFitKeyRef.current = currentFitKey;
     const timer = window.setTimeout(() => {
-      void fitView({
-        padding: 0.06,
-        minZoom: 0.42,
-        maxZoom: 1.0,
-        duration: 240,
-      });
+      fitLayoutToWidth(240);
     }, 60);
     return () => window.clearTimeout(timer);
   }, [
@@ -205,7 +289,7 @@ function GraphCanvasInner() {
     rawNodes,
     layoutNodes.length,
     pendingFocusNodeIds.length,
-    fitView,
+    fitLayoutToWidth,
   ]);
 
   useEffect(() => {
@@ -525,7 +609,7 @@ function GraphCanvasInner() {
         </div>
       )}
 
-      <div className="relative min-h-0 flex-1 w-full">
+      <div ref={containerRef} className="relative min-h-0 flex-1 w-full">
       {(graphLoading || layouting) && (
         <div className="pointer-events-none absolute right-4 top-3 z-20 inline-flex items-center gap-1.5 rounded-full border border-borderSubtle bg-panel/90 px-3 py-1 text-[11px] text-slate-300 backdrop-blur">
           <Loader2 className="h-3 w-3 animate-spin text-sky-400" />
@@ -716,7 +800,15 @@ function GraphCanvasInner() {
           maxZoom={2.2}
         >
           <Background color="#1a2744" gap={22} size={1} />
-          <Controls showInteractive={false} />
+          <Controls showInteractive={false} showFitView={false}>
+            <ControlButton
+              onClick={() => fitLayoutToWidth(240)}
+              title="Fit layout to width"
+              aria-label="Fit layout to width"
+            >
+              <Maximize2 className="h-3.5 w-3.5" />
+            </ControlButton>
+          </Controls>
           <MiniMap
             pannable
             zoomable
