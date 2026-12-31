@@ -98,6 +98,30 @@ def create_workspace(payload: WorkspaceCreate) -> WorkspaceResponse:
     )
 
 
+def _cleanup_repo_files(repo: object) -> None:
+    """Safely remove server-managed GitHub clones and per-repo PEM files."""
+    clones_root = settings.clones_dir.resolve()
+    secrets_root = settings.secrets_dir.resolve()
+    source_type = repo["source_type"]  # type: ignore[index]
+    if source_type == "github":
+        clone_path = Path(str(repo["local_clone_path"])).resolve()  # type: ignore[index]
+        try:
+            clone_path.relative_to(clones_root)
+            if clone_path.exists():
+                shutil.rmtree(clone_path, ignore_errors=True)
+        except ValueError:
+            logger.warning("Refusing to remove clone outside clones_dir: %s", clone_path)
+    pem_path_raw = repo["github_pem_path"]  # type: ignore[index]
+    if pem_path_raw and pem_path_raw != "__env__":
+        pem_path = Path(str(pem_path_raw)).resolve()
+        try:
+            pem_path.relative_to(secrets_root)
+            if pem_path.is_file():
+                pem_path.unlink()
+        except ValueError:
+            logger.warning("Refusing to remove secret outside secrets_dir: %s", pem_path)
+
+
 @router.delete("/{workspace_id}")
 def delete_workspace(workspace_id: str) -> dict[str, bool]:
     """Delete a workspace along with server-managed clones and secret .pem files."""
@@ -109,29 +133,75 @@ def delete_workspace(workspace_id: str) -> dict[str, bool]:
             "SELECT id, source_type, local_clone_path, github_pem_path FROM repositories WHERE workspace_id = ?",
             (workspace_id,),
         ).fetchall()
+        conn.execute("DELETE FROM chunks_fts WHERE workspace_id = ?", (workspace_id,))
         conn.execute("DELETE FROM workspaces WHERE id = ?", (workspace_id,))
 
-    clones_root = settings.clones_dir.resolve()
-    secrets_root = settings.secrets_dir.resolve()
     for repo in repos:
-        if repo["source_type"] == "github":
-            clone_path = Path(str(repo["local_clone_path"])).resolve()
-            try:
-                clone_path.relative_to(clones_root)
-                if clone_path.exists():
-                    shutil.rmtree(clone_path, ignore_errors=True)
-            except ValueError:
-                logger.warning("Refusing to remove clone outside clones_dir: %s", clone_path)
-        pem_path_raw = repo["github_pem_path"]
-        if pem_path_raw and pem_path_raw != "__env__":
-            pem_path = Path(str(pem_path_raw)).resolve()
-            try:
-                pem_path.relative_to(secrets_root)
-                if pem_path.is_file():
-                    pem_path.unlink()
-            except ValueError:
-                logger.warning("Refusing to remove secret outside secrets_dir: %s", pem_path)
+        _cleanup_repo_files(repo)
     return {"deleted": True}
+
+
+@router.delete("/{workspace_id}/repos/{repo_id}")
+def delete_repository(workspace_id: str, repo_id: str) -> dict[str, object]:
+    """Remove a single repository from a workspace and clean up its graph rows and files."""
+    with db_session() as conn:
+        repo = conn.execute(
+            """
+            SELECT id, source_type, local_clone_path, github_pem_path
+            FROM repositories
+            WHERE workspace_id = ? AND id = ?
+            """,
+            (workspace_id, repo_id),
+        ).fetchone()
+        if repo is None:
+            raise HTTPException(
+                status_code=404,
+                detail=f"Repository '{repo_id}' not found in workspace '{workspace_id}'.",
+            )
+
+        node_ids = [
+            str(r["id"])
+            for r in conn.execute(
+                "SELECT id FROM graph_nodes WHERE workspace_id = ? AND repo_id = ?",
+                (workspace_id, repo_id),
+            ).fetchall()
+        ]
+        if node_ids:
+            placeholders = ",".join("?" for _ in node_ids)
+            conn.execute(
+                f"DELETE FROM graph_edges WHERE workspace_id = ? AND (source_id IN ({placeholders}) OR target_id IN ({placeholders}))",
+                (workspace_id, *node_ids, *node_ids),
+            )
+            conn.execute(
+                f"DELETE FROM drift_issues WHERE workspace_id = ? AND node_id IN ({placeholders})",
+                (workspace_id, *node_ids),
+            )
+
+        chunk_ids = [
+            int(r["id"])
+            for r in conn.execute(
+                "SELECT id FROM doc_chunks WHERE workspace_id = ? AND repo_id = ?",
+                (workspace_id, repo_id),
+            ).fetchall()
+        ]
+        if chunk_ids:
+            c_placeholders = ",".join("?" for _ in chunk_ids)
+            conn.execute(
+                f"DELETE FROM chunks_fts WHERE workspace_id = ? AND chunk_id IN ({c_placeholders})",
+                (workspace_id, *chunk_ids),
+            )
+            conn.execute(
+                "DELETE FROM doc_chunks WHERE workspace_id = ? AND repo_id = ?",
+                (workspace_id, repo_id),
+            )
+
+        conn.execute(
+            "DELETE FROM repositories WHERE workspace_id = ? AND id = ?",
+            (workspace_id, repo_id),
+        )
+
+    _cleanup_repo_files(repo)
+    return {"deleted": True, "repo_id": repo_id}
 
 
 @router.get("/{workspace_id}/repos", response_model=list[RepositoryResponse])

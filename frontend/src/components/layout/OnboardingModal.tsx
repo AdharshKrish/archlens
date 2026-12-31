@@ -12,6 +12,7 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Trash2,
   X,
   XCircle,
 } from 'lucide-react';
@@ -62,7 +63,16 @@ export function OnboardingModal() {
   const [analyzing, setAnalyzing] = useState(false);
   const [forceRebuild, setForceRebuild] = useState(false);
   const [progress, setProgress] = useState<AnalyzeProgressEvent | null>(null);
+  const [confirmDeleteWs, setConfirmDeleteWs] = useState(false);
+  const [deletingWs, setDeletingWs] = useState(false);
+  const [confirmRemoveRepoId, setConfirmRemoveRepoId] = useState<string | null>(null);
+  const [removingRepoId, setRemovingRepoId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    setConfirmDeleteWs(false);
+    setConfirmRemoveRepoId(null);
+  }, [onboardingModalOpen, activeWorkspaceId]);
 
   useEffect(() => {
     if (onboardingModalOpen && serverAppConfigured) {
@@ -95,9 +105,48 @@ export function OnboardingModal() {
     );
   }, [availableGhRepos, ghFilter]);
 
+  const attachedGitHubUris = useMemo(
+    () => new Set(repos.filter((r) => r.source_type === 'github').map((r) => r.source_uri.toLowerCase())),
+    [repos]
+  );
+
   if (!onboardingModalOpen) return null;
 
   const activeWs = workspaces.find((w) => w.id === activeWorkspaceId);
+
+  const handleDeleteWorkspace = async () => {
+    if (!activeWorkspaceId || !activeWs) return;
+    setDeletingWs(true);
+    try {
+      const deletedName = activeWs.name;
+      await api.deleteWorkspace(activeWorkspaceId);
+      setConfirmDeleteWs(false);
+      await fetchWorkspaces();
+      const remaining = useWorkspaceStore.getState().workspaces;
+      await selectWorkspace(remaining.length > 0 ? remaining[0].id : null);
+      showToast(`Deleted workspace '${deletedName}'.`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to delete workspace.');
+    } finally {
+      setDeletingWs(false);
+    }
+  };
+
+  const handleRemoveRepo = async (repoId: string, repoLabel: string) => {
+    if (!activeWorkspaceId) return;
+    setRemovingRepoId(repoId);
+    try {
+      await api.deleteRepo(activeWorkspaceId, repoId);
+      setConfirmRemoveRepoId(null);
+      await fetchWorkspaces();
+      await refreshWorkspaceData();
+      showToast(`Removed '${repoLabel}'. Re-run Analyze to update cross-repo links and tours.`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to remove repository.');
+    } finally {
+      setRemovingRepoId(null);
+    }
+  };
 
   const toggleGhRepo = (fullName: string) => {
     const next = new Set(selectedGhRepos);
@@ -272,14 +321,66 @@ export function OnboardingModal() {
         </div>
 
         <div className="flex-1 space-y-5 overflow-y-auto px-5 py-4">
-          {/* Step 1: Create workspace */}
+          {/* Step 1: Create / manage workspace */}
           <section className="rounded-xl border border-borderSubtle bg-surface/60 p-3.5">
-            <div className="mb-2 text-xs font-semibold text-slate-200">
-              1. Create Workspace
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-semibold text-slate-200">
+                1. Workspace
+                {activeWs && (
+                  <span className="ml-2 font-normal text-sky-300">(Active: {activeWs.name})</span>
+                )}
+              </div>
               {activeWs && (
-                <span className="ml-2 font-normal text-sky-300">(Active: {activeWs.name})</span>
+                <div className="flex items-center gap-1.5">
+                  {confirmDeleteWs ? (
+                    <>
+                      <span className="text-[10px] text-rose-200">Delete workspace?</span>
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteWorkspace()}
+                        disabled={deletingWs}
+                        className="inline-flex items-center gap-1 rounded-md border border-rose-500/60 bg-rose-500/25 px-2 py-0.5 text-[10px] font-semibold text-rose-100 hover:bg-rose-500/35 disabled:opacity-50"
+                      >
+                        {deletingWs && <Loader2 className="h-2.5 w-2.5 animate-spin" />}
+                        Confirm
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteWs(false)}
+                        className="rounded-md border border-borderSubtle bg-canvas px-2 py-0.5 text-[10px] text-slate-300 hover:bg-slate-800"
+                      >
+                        Cancel
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteWs(true)}
+                      className="inline-flex items-center gap-1 rounded-md border border-rose-500/30 bg-rose-500/10 px-2 py-0.5 text-[10px] font-medium text-rose-200 hover:border-rose-400/60 hover:bg-rose-500/20"
+                      title="Delete active workspace and its managed clones"
+                    >
+                      <Trash2 className="h-2.5 w-2.5" />
+                      Delete Workspace
+                    </button>
+                  )}
+                </div>
               )}
             </div>
+            {workspaces.length > 1 && (
+              <div className="mb-2">
+                <select
+                  value={activeWorkspaceId ?? ''}
+                  onChange={(e) => void selectWorkspace(e.target.value || null)}
+                  className="w-full rounded-lg border border-borderSubtle bg-canvas px-2.5 py-1.5 text-xs text-slate-200 focus:border-sky-500 focus:outline-none"
+                >
+                  {workspaces.map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {w.name} ({w.repo_count} repo{w.repo_count === 1 ? '' : 's'})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
               <input
                 type="text"
@@ -387,20 +488,26 @@ export function OnboardingModal() {
                     </div>
                   ) : (
                     filteredGhRepos.map((repo) => {
+                      const alreadyAdded = attachedGitHubUris.has(repo.full_name.toLowerCase());
                       const checked = selectedGhRepos.has(repo.full_name);
                       return (
                         <label
                           key={repo.full_name}
-                          className={`flex cursor-pointer items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-xs transition ${
-                            checked ? 'bg-emerald-500/15 text-emerald-100' : 'hover:bg-slate-800/70 text-slate-200'
+                          className={`flex items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-xs transition ${
+                            alreadyAdded
+                              ? 'cursor-default bg-slate-800/40 text-slate-400'
+                              : checked
+                                ? 'cursor-pointer bg-emerald-500/15 text-emerald-100'
+                                : 'cursor-pointer hover:bg-slate-800/70 text-slate-200'
                           }`}
                         >
                           <div className="flex min-w-0 items-center gap-2">
                             <input
                               type="checkbox"
                               checked={checked}
+                              disabled={alreadyAdded}
                               onChange={() => toggleGhRepo(repo.full_name)}
-                              className="rounded border-borderSubtle bg-surface text-emerald-500 focus:ring-0"
+                              className="rounded border-borderSubtle bg-surface text-emerald-500 focus:ring-0 disabled:opacity-40"
                             />
                             <div className="min-w-0">
                               <div className="truncate font-mono text-[11px] font-medium">
@@ -413,12 +520,19 @@ export function OnboardingModal() {
                               )}
                             </div>
                           </div>
-                          {repo.private && (
-                            <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-slate-800 px-1.5 py-0.5 text-[9px] text-slate-300">
-                              <Lock className="h-2.5 w-2.5" />
-                              private
-                            </span>
-                          )}
+                          <div className="flex shrink-0 items-center gap-1">
+                            {alreadyAdded && (
+                              <span className="rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[9px] font-medium text-emerald-300">
+                                Added
+                              </span>
+                            )}
+                            {repo.private && (
+                              <span className="inline-flex items-center gap-0.5 rounded bg-slate-800 px-1.5 py-0.5 text-[9px] text-slate-300">
+                                <Lock className="h-2.5 w-2.5" />
+                                private
+                              </span>
+                            )}
+                          </div>
                         </label>
                       );
                     })
@@ -549,22 +663,58 @@ export function OnboardingModal() {
                 <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
                   Attached Repositories ({repos.length})
                 </div>
-                {repos.map((r) => (
-                  <div
-                    key={r.id}
-                    className="flex items-center justify-between rounded-lg border border-borderSubtle bg-canvas px-3 py-1.5 text-xs"
-                  >
-                    <div className="min-w-0">
-                      <span className="font-semibold text-slate-200">{r.name}</span>
-                      <span className="ml-2 truncate font-mono text-[10px] text-slate-400">
-                        {r.source_uri}
-                      </span>
+                {repos.map((r) => {
+                  const confirming = confirmRemoveRepoId === r.id;
+                  const removing = removingRepoId === r.id;
+                  return (
+                    <div
+                      key={r.id}
+                      className="flex items-center justify-between gap-2 rounded-lg border border-borderSubtle bg-canvas px-3 py-1.5 text-xs"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <span className="font-semibold text-slate-200">{r.name}</span>
+                        <span className="ml-2 truncate font-mono text-[10px] text-slate-400">
+                          {r.source_uri}
+                        </span>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">
+                          {r.auth_mode === 'github_app' ? 'GitHub App' : r.source_type}
+                        </span>
+                        {confirming ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => void handleRemoveRepo(r.id, r.name)}
+                              disabled={removing}
+                              className="inline-flex items-center gap-1 rounded border border-rose-500/60 bg-rose-500/25 px-1.5 py-0.5 text-[10px] font-semibold text-rose-100 hover:bg-rose-500/35 disabled:opacity-50"
+                            >
+                              {removing && <Loader2 className="h-2.5 w-2.5 animate-spin" />}
+                              Remove
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmRemoveRepoId(null)}
+                              className="rounded border border-borderSubtle bg-surface px-1.5 py-0.5 text-[10px] text-slate-300 hover:bg-slate-800"
+                            >
+                              Cancel
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmRemoveRepoId(r.id)}
+                            className="inline-flex items-center justify-center rounded border border-borderSubtle bg-surface p-1 text-slate-400 transition hover:border-rose-500/50 hover:bg-rose-500/15 hover:text-rose-200"
+                            title={`Remove ${r.name} from workspace`}
+                            aria-label={`Remove ${r.name}`}
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        )}
+                      </div>
                     </div>
-                    <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">
-                      {r.auth_mode === 'github_app' ? 'GitHub App' : r.source_type}
-                    </span>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </section>

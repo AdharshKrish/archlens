@@ -206,11 +206,35 @@ def test_full_api_lifecycle_auth_and_cors(
         assert html_export.status_code == 200
         assert "<!DOCTYPE html>" in html_export.text
 
-        # 10. Verify chat history endpoint & workspace delete
+        # 10. Verify chat history endpoint & single-repo removal
         history = client.get(f"/api/workspaces/{ws_id}/chat/history", headers=AUTH_HEADERS)
         assert history.status_code == 200
         assert history.json() == []
 
+        # Missing repo returns 404
+        assert (
+            client.delete(
+                f"/api/workspaces/{ws_id}/repos/nonexistent-repo-id",
+                headers=AUTH_HEADERS,
+            ).status_code
+            == 404
+        )
+        # Removing the repo cascades its nodes/edges/chunks and leaves workspace intact
+        removed_repo = client.delete(
+            f"/api/workspaces/{ws_id}/repos/{repo_id}",
+            headers=AUTH_HEADERS,
+        )
+        assert removed_repo.status_code == 200
+        assert removed_repo.json() == {"deleted": True, "repo_id": repo_id}
+        assert client.get(f"/api/workspaces/{ws_id}/repos", headers=AUTH_HEADERS).json() == []
+        remaining_graph = client.get(
+            f"/api/workspaces/{ws_id}/graph?view=technical&sub_view=erd",
+            headers=AUTH_HEADERS,
+        )
+        assert remaining_graph.status_code == 200
+        assert remaining_graph.json()["nodes"] == []
+
+        # 11. Verify workspace delete
         deleted = client.delete(f"/api/workspaces/{ws_id}", headers=AUTH_HEADERS)
         assert deleted.status_code == 200
         assert deleted.json() == {"deleted": True}

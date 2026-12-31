@@ -167,7 +167,7 @@ export function TopBar() {
           className="inline-flex h-8 items-center gap-1 rounded-md border border-sky-500/40 bg-sky-500/15 px-2.5 text-xs font-medium text-sky-200 transition hover:bg-sky-500/25"
         >
           <Plus className="h-3.5 w-3.5" />
-          <span className="hidden md:inline">New / Add Repo</span>
+          <span className="hidden md:inline">Manage Repos</span>
         </button>
       </div>
 

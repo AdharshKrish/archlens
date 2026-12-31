@@ -292,6 +292,12 @@ export const api = {
   listRepos: (workspaceId: string) =>
     apiFetch<RepositoryResponse[]>(`/api/workspaces/${workspaceId}/repos`),
 
+  deleteRepo: (workspaceId: string, repoId: string) =>
+    apiFetch<{ deleted: boolean; repo_id: string }>(
+      `/api/workspaces/${workspaceId}/repos/${repoId}`,
+      { method: 'DELETE' }
+    ),
+
   listGitHubRepos: () => apiFetch<GitHubRepoItem[]>('/api/github/repos'),
 
   addRepoJson: (
