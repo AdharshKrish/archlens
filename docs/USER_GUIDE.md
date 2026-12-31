@@ -18,13 +18,13 @@ ArchLens turns any codebase—or group of related repositories—into an interac
 
 ## 2. Getting Started: Connecting to the Server
 
-When you open ArchLens in your browser (`https://archlens.kanini.online`), look at the **Connection Pill** in the top-right bar:
+When you open ArchLens in your browser (`https://archlens.kanini.online`), Cloudflare Zero Trust Access signs you in automatically via the **ASK Admin Access** policy—no token popup is required. Check the **Connection Pill** in the top-right bar:
 
 - **Green (`LLM OK`)**: Connected to your backend and AI engine.
 - **Green (`Offline`)**: Connected to your backend; deterministic maps, search, drift, impact, and code peek all work, while LLM synthesis uses deterministic fallbacks until the AI gateway is reachable.
-- **Red**: Not connected or sign-in required. Click the pill to open **Backend Connection Settings**.
+- **Red**: Your Cloudflare Access session expired or backend is unreachable. Refresh the page to sign in again, or click the pill only if connecting to a custom server.
 
-In **Backend Connection Settings**:
+In **Backend Connection Settings** *(only needed for local/custom servers, not normal `archlens.kanini.online` use)*:
 1. **Backend API Base URL**: Leave blank for the default same-origin deployment (`https://archlens.kanini.online` or local Vite dev proxy). Enter a custom URL only if connecting to a different backend server.
 2. **API Bearer Token**: Paste your server's `ARCHLENS_API_TOKEN`.
 3. **Remember token on this browser**: Unchecked keeps the token only for the current browser tab (`sessionStorage`). Check it only on your personal device to persist across restarts.

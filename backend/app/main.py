@@ -13,7 +13,7 @@ from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 
-from app.auth import get_expected_token, require_api_token
+from app.auth import is_auth_configured, is_cf_access_configured, get_expected_token, require_api_token
 from app.config import settings
 from app.db import init_db, is_sqlite_vec_available
 from app.llm.client import AgyGatewayClient
@@ -31,14 +31,16 @@ logger = logging.getLogger(__name__)
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     """Initialize SQLite schema and emit startup security warnings."""
     init_db()
-    if not get_expected_token():
+    if not is_auth_configured():
         logger.warning(
-            "SECURITY WARNING: ARCHLENS_API_TOKEN is empty! "
-            "All /api/* endpoints are currently unauthenticated. "
-            "Set ARCHLENS_API_TOKEN before exposing this server via Cloudflare Tunnel."
+            "SECURITY WARNING: Neither CF_ACCESS_AUD nor ARCHLENS_API_TOKEN is set! "
+            "All /api/* endpoints are currently unauthenticated."
         )
     else:
-        logger.info("Bearer token authentication enabled for /api/* routes.")
+        if is_cf_access_configured():
+            logger.info("Cloudflare Access JWT verification enabled for /api/* routes.")
+        if get_expected_token():
+            logger.info("Bearer token authentication enabled for /api/* routes.")
     yield
 
 
@@ -88,7 +90,7 @@ async def health_check() -> HealthResponse:
         status="ok",
         gh_cli_available=shutil.which("gh") is not None,
         sqlite_vec_available=is_sqlite_vec_available(),
-        auth_required=bool(get_expected_token()),
+        auth_required=is_auth_configured(),
         agy_gateway_reachable=reachable,
         llm_configured=gateway.is_configured,
         github_app_configured=gh_app_configured,

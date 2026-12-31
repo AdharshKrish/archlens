@@ -18,6 +18,8 @@ class Settings(BaseSettings):
     )
 
     ARCHLENS_API_TOKEN: str = ""
+    CF_ACCESS_TEAM_DOMAIN: str = ""
+    CF_ACCESS_AUD: str = ""
     CORS_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173"
 
     AGY_GATEWAY_URL: str = "http://127.0.0.1:8787/v1"

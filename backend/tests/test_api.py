@@ -208,3 +208,60 @@ def test_spa_static_serving_and_api_isolation(
         traversal = client.get("/%2e%2e/secret.txt")
         assert traversal.status_code in (403, 404)
         assert "top-secret" not in traversal.text
+
+
+def test_cf_access_jwt_verification_and_bearer_fallback(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import time
+    from types import SimpleNamespace
+
+    import jwt as pyjwt
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    from app import auth as auth_mod
+
+    private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    public_key = private_key.public_key()
+    team = "example.cloudflareaccess.com"
+    aud = "test-aud-tag-123"
+
+    class _FakeJWKClient:
+        def get_signing_key_from_jwt(self, _token: str) -> SimpleNamespace:
+            return SimpleNamespace(key=public_key)
+
+    monkeypatch.setattr(settings, "DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setattr(settings, "ARCHLENS_API_TOKEN", TOKEN)
+    monkeypatch.setattr(settings, "CF_ACCESS_TEAM_DOMAIN", team)
+    monkeypatch.setattr(settings, "CF_ACCESS_AUD", aud)
+    monkeypatch.setattr(auth_mod, "_get_jwk_client", lambda _url: _FakeJWKClient())
+
+    now = int(time.time())
+    valid_jwt = pyjwt.encode(
+        {"aud": aud, "iss": f"https://{team}", "iat": now, "exp": now + 300, "email": "admin@example.com"},
+        private_key,
+        algorithm="RS256",
+    )
+    wrong_aud_jwt = pyjwt.encode(
+        {"aud": "other-aud", "iss": f"https://{team}", "iat": now, "exp": now + 300},
+        private_key,
+        algorithm="RS256",
+    )
+    expired_jwt = pyjwt.encode(
+        {"aud": aud, "iss": f"https://{team}", "iat": now - 600, "exp": now - 10},
+        private_key,
+        algorithm="RS256",
+    )
+
+    with TestClient(app) as client:
+        # Missing both CF JWT and Bearer -> 401
+        assert client.get("/api/auth/verify").status_code == 401
+        # Valid CF Access JWT -> 200 (no Bearer token needed!)
+        assert client.get("/api/auth/verify", headers={"Cf-Access-Jwt-Assertion": valid_jwt}).status_code == 200
+        # Wrong audience -> 401
+        assert client.get("/api/auth/verify", headers={"Cf-Access-Jwt-Assertion": wrong_aud_jwt}).status_code == 401
+        # Expired JWT -> 401
+        assert client.get("/api/auth/verify", headers={"Cf-Access-Jwt-Assertion": expired_jwt}).status_code == 401
+        # Bearer token still works for local/CLI scripts
+        assert client.get("/api/auth/verify", headers=AUTH_HEADERS).status_code == 200

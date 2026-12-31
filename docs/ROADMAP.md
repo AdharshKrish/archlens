@@ -74,12 +74,12 @@ Public Endpoint (Cloudflare Tunnel): `https://archlens.kanini.online`
 - Configured Cloudflare Tunnel ingress (`archlens.kanini.online` → `http://127.0.0.1:8789`) and proxied DNS CNAME via `cf` CLI.
 - **Verification**: `15/15` backend tests passing (added `test_spa_static_serving_and_api_isolation`), clean `tsc --noEmit` + Vite build, and live HTTPS checks (`200` on `/`, `/config.json`, `/assets/*.js`, `/api/health`, `/api/auth/verify`; `401` on unauthenticated `/api/workspaces`).
 
+- **Cloudflare Zero Trust Access (`ASK Admin Access`)**: Created self-hosted Access app for `archlens.kanini.online` using reusable policy `ASK Admin Access` (matching `hq.kanini.online`, `quant.kanini.online`, `openhands.kanini.online`) and added RS256 `Cf-Access-Jwt-Assertion` JWKS verification (`backend/app/auth.py`) so authorized users load the app directly with zero Bearer token popup. `ARCHLENS_API_TOKEN` remains accepted for CLI/local access.
+
 ---
 
 ## Optional / Post-Launch Actions
 
-- [ ] **First Browser Sign-In**: Open `https://archlens.kanini.online`, click the top-right **Connection Pill**, enter `ARCHLENS_API_TOKEN` from `/home/ask/archlens/.env`, and click **Test Connection**.
-- [ ] **Optional Cloudflare Zero Trust Access**: If you want SSO in front of the SPA HTML/assets (matching `hq.kanini.online` / `quant.kanini.online`), add a self-hosted Access application for `archlens.kanini.online` (no CORS/OPTIONS bypass needed with same-origin hosting).
 - [ ] **Ingest Remaining Private Repos (Optional)**: `ask-mobile-ios-builder`, `ASK-Video-Encoder`, `ptu`, and `quantdesk` are already visible in the one-click picker.
 
 ---

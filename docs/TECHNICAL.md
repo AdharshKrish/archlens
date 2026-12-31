@@ -256,7 +256,7 @@ Every route except `GET /api/health` requires `Authorization: Bearer <ARCHLENS_A
 
 ## 6. Security Model
 
-- **Authentication**: `require_api_token` verifies Bearer tokens via `hmac.compare_digest` (constant-time). `OPTIONS` preflights and `GET /api/health` bypass auth. Empty token disables auth (startup warning logged).
+- **Authentication**: `require_api_token` (`backend/app/auth.py`) accepts either a valid **Cloudflare Access RS256 JWT** (`Cf-Access-Jwt-Assertion` verified against `https://<CF_ACCESS_TEAM_DOMAIN>/cdn-cgi/access/certs` with `aud=CF_ACCESS_AUD` and `iss`) **or** a valid Bearer token (`hmac.compare_digest` against `ARCHLENS_API_TOKEN` for CLI/local scripts). `OPTIONS` preflights and `GET /api/health` bypass auth. Leaving both unset disables auth (startup warning logged).
 - **CORS**: `allow_origins` parsed from `CORS_ORIGINS`, `allow_credentials=True`, methods `GET, POST, PUT, DELETE, OPTIONS`, headers `Authorization, Content-Type, X-API-Key, CF-Access-Client-Id, CF-Access-Client-Secret, CF-Access-Jwt-Assertion`.
 - **Secrets at rest**:
   - `.env` mode `0600` (never committed).
@@ -326,7 +326,7 @@ systemctl --user restart archlens-backend
 ## 9. Testing & Verification
 
 ```bash
-# Backend unit & integration tests (15 tests)
+# Backend unit & integration tests (16 tests)
 cd /home/ask/archlens/backend && .venv/bin/pytest -v
 
 # Frontend typecheck & production build
