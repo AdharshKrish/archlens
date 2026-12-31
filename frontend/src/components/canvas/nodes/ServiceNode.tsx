@@ -1,6 +1,12 @@
-import { Handle, Position, type NodeProps } from '@xyflow/react';
+import { type NodeProps } from '@xyflow/react';
 import { ChevronDown, ChevronRight, Boxes, FileCode2, FolderGit2 } from 'lucide-react';
-import { AuthBadgePill, DriftNodeBadge, highlightRingClass, type ArchNodeProps } from './nodeShared';
+import {
+  AuthBadgePill,
+  DriftNodeBadge,
+  FourWayHandles,
+  highlightRingClass,
+  type ArchNodeProps,
+} from './nodeShared';
 
 export function ServiceNode({ data, selected }: NodeProps) {
   const p = data as unknown as ArchNodeProps;
@@ -27,8 +33,7 @@ export function ServiceNode({ data, selected }: NodeProps) {
             : 'border-indigo-500/40 bg-panel/95'
       } ${highlightRingClass(p.highlighted, selected)}`}
     >
-      <Handle type="target" position={Position.Top} className="!bg-sky-400/70 !h-2 !w-2" />
-      <Handle type="target" position={Position.Left} id="left" className="!bg-sky-400/70 !h-2 !w-2" />
+      <FourWayHandles colorClass="!bg-sky-400/70" />
 
       <div className={`flex items-start justify-between gap-2 px-3 ${isContainer ? 'py-2.5 border-b border-borderSubtle/80' : 'py-2.5'}`}>
         <div className="flex min-w-0 items-center gap-2">
@@ -88,8 +93,6 @@ export function ServiceNode({ data, selected }: NodeProps) {
         </div>
       )}
 
-      <Handle type="source" position={Position.Bottom} className="!bg-sky-400/70 !h-2 !w-2" />
-      <Handle type="source" position={Position.Right} id="right" className="!bg-sky-400/70 !h-2 !w-2" />
     </div>
   );
 }

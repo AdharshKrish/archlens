@@ -19,6 +19,7 @@ class NodeType(str, Enum):
     EVENT_TOPIC = "event_topic"
     DB_TABLE = "db_table"
     EXTERNAL_SERVICE = "external_service"
+    GROUP = "group"
     USER_FEATURE = "user_feature"
     JOURNEY_STEP = "journey_step"
 
@@ -37,6 +38,7 @@ class EdgeType(str, Enum):
     IMPLEMENTS_FEATURE = "implements_feature"
     JOURNEY_NEXT = "journey_next"
     CROSS_REPO_CALL = "cross_repo_call"
+    BUNDLED = "bundled"
 
 
 class AuthBadge(str, Enum):
@@ -189,13 +191,28 @@ class GraphEdge(BaseModel):
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 
+class GraphStats(BaseModel):
+    """Summary metrics for raw vs. hierarchically grouped graph responses."""
+
+    total_leaf_nodes: int
+    total_raw_edges: int
+    visible_groups: int
+    visible_layers: int
+    visible_edges: int
+
+
 class GraphResponse(BaseModel):
     """Graph payload for a given view and sub-view."""
 
     view: str
     sub_view: str
+    detail: Literal["overview", "grouped", "full"] = "full"
+    drill_group_id: str | None = None
     nodes: list[GraphNode] = Field(default_factory=list)
     edges: list[GraphEdge] = Field(default_factory=list)
+    leaf_to_group: dict[str, str] = Field(default_factory=dict)
+    group_to_layer: dict[str, str] = Field(default_factory=dict)
+    stats: GraphStats | None = None
 
 
 class DriftIssue(BaseModel):

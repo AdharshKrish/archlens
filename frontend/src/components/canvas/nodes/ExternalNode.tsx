@@ -1,6 +1,6 @@
-import { Handle, Position, type NodeProps } from '@xyflow/react';
+import { type NodeProps } from '@xyflow/react';
 import { Cloud, RadioTower } from 'lucide-react';
-import { AuthBadgePill, highlightRingClass, type ArchNodeProps } from './nodeShared';
+import { AuthBadgePill, FourWayHandles, highlightRingClass, type ArchNodeProps } from './nodeShared';
 
 export function ExternalNode({ data, selected }: NodeProps) {
   const p = data as unknown as ArchNodeProps;
@@ -17,8 +17,7 @@ export function ExternalNode({ data, selected }: NodeProps) {
           : 'border-orange-400/60 bg-orange-950/25'
       } ${highlightRingClass(p.highlighted, selected)}`}
     >
-      <Handle type="target" position={Position.Top} className="!bg-orange-400/80 !h-2 !w-2" />
-      <Handle type="target" position={Position.Left} id="left" className="!bg-orange-400/80 !h-2 !w-2" />
+      <FourWayHandles colorClass="!bg-orange-400/80" />
 
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
@@ -33,8 +32,6 @@ export function ExternalNode({ data, selected }: NodeProps) {
         {p.authLens && !isTopic && <AuthBadgePill badge={node.auth_badge} />}
       </div>
 
-      <Handle type="source" position={Position.Bottom} className="!bg-orange-400/80 !h-2 !w-2" />
-      <Handle type="source" position={Position.Right} id="right" className="!bg-orange-400/80 !h-2 !w-2" />
     </div>
   );
 }

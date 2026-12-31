@@ -5,7 +5,7 @@ import { Code2, Search, Sparkles, UserRound } from 'lucide-react';
 import { useWorkspaceStore } from '../../store/useWorkspaceStore';
 
 export function HowToGuideView() {
-  const { features, focusNodesOnCanvas } = useWorkspaceStore();
+  const { features, focusAndRevealNode, focusNodesOnCanvas } = useWorkspaceStore();
   const [query, setQuery] = useState('');
 
   const grouped = useMemo(() => {
@@ -78,7 +78,12 @@ export function HowToGuideView() {
                       <div className="flex items-center gap-2">
                         <button
                           type="button"
-                          onClick={() => void focusNodesOnCanvas([feat.node_id], 'end_user', 'features')}
+                          onClick={() =>
+                            void focusAndRevealNode(feat.node_id, {
+                              view: 'end_user',
+                              subView: 'features',
+                            })
+                          }
                           className="rounded-md border border-teal-500/40 bg-teal-500/10 px-2.5 py-1 text-[11px] font-medium text-teal-200 hover:bg-teal-500/20"
                         >
                           Show on Map

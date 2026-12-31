@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query
 
+from app.analysis.hierarchy import build_hierarchical_graph
 from app.analysis.impact import compute_impact, trace_request_path
 from app.db import db_session, search_chunks_fts
 from app.models import (
@@ -19,6 +20,7 @@ from app.models import (
     GraphEdge,
     GraphNode,
     GraphResponse,
+    GraphStats,
     GuidedTour,
     ImpactResult,
     NodeType,
@@ -81,8 +83,11 @@ def get_graph(
     workspace_id: str,
     view: str = Query(default="technical"),
     sub_view: str = Query(default="system"),
+    detail: Literal["overview", "grouped", "full"] = Query(default="full"),
+    expanded_groups: str | None = Query(default=None),
+    drill_group_id: str | None = Query(default=None),
 ) -> GraphResponse:
-    """Return filtered nodes and edges for the requested perspective and sub-view."""
+    """Return filtered nodes and edges for the requested perspective, sub-view, and detail level."""
     with db_session() as conn:
         _ensure_workspace(conn, workspace_id)
         all_nodes = [
@@ -99,6 +104,53 @@ def get_graph(
                 (workspace_id,),
             ).fetchall()
         ]
+        drift_node_ids = {
+            str(r["node_id"])
+            for r in conn.execute(
+                "SELECT node_id FROM drift_issues WHERE workspace_id = ? AND node_id IS NOT NULL",
+                (workspace_id,),
+            ).fetchall()
+        }
+        repo_names = {
+            str(r["id"]): str(r["name"])
+            for r in conn.execute(
+                "SELECT id, name FROM repositories WHERE workspace_id = ?",
+                (workspace_id,),
+            ).fetchall()
+        }
+
+    if (
+        view == "technical"
+        and sub_view in ("system", "data_flow", "api_map")
+        and detail in ("overview", "grouped")
+    ):
+        expanded_set = {
+            gid.strip()
+            for gid in (expanded_groups or "").split(",")
+            if gid.strip()
+        }
+        clean_drill = drill_group_id.strip() if drill_group_id and drill_group_id.strip() else None
+        h_nodes, h_edges, leaf_to_group, group_to_layer, stats = build_hierarchical_graph(
+            nodes=all_nodes,
+            edges=all_edges,
+            drift_node_ids=drift_node_ids,
+            repo_names=repo_names,
+            sub_view=sub_view,
+            detail=detail,
+            expanded_groups=expanded_set,
+            drill_group_id=clean_drill,
+        )
+        return GraphResponse(
+            view=view,
+            sub_view=sub_view,
+            detail=detail,
+            drill_group_id=clean_drill,
+            nodes=h_nodes,
+            edges=h_edges,
+            leaf_to_group=leaf_to_group,
+            group_to_layer=group_to_layer,
+            stats=stats,
+        )
 
     if view == "end_user":
         if sub_view == "journeys":
@@ -173,7 +225,20 @@ def get_graph(
         for e in all_edges
         if e.edge_type in allowed_edges and e.source_id in node_ids and e.target_id in node_ids
     ]
-    return GraphResponse(view=view, sub_view=sub_view, nodes=filtered_nodes, edges=filtered_edges)
+    return GraphResponse(
+        view=view,
+        sub_view=sub_view,
+        detail="full",
+        nodes=filtered_nodes,
+        edges=filtered_edges,
+        stats=GraphStats(
+            total_leaf_nodes=len(filtered_nodes),
+            total_raw_edges=len(filtered_edges),
+            visible_groups=0,
+            visible_layers=0,
+            visible_edges=len(filtered_edges),
+        ),
+    )
 
 
 @router.get("/impact/{node_id:path}", response_model=ImpactResult)

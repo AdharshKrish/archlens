@@ -120,7 +120,7 @@ export function ChatPanel() {
     focusedChatNodeId,
     setFocusedChatNodeId,
     rawNodes,
-    focusNodesOnCanvas,
+    focusAndRevealNode,
     openCodePeek,
   } = useWorkspaceStore();
 
@@ -233,7 +233,7 @@ export function ChatPanel() {
   };
 
   const renderNodeChildren = (children: ReactNode): ReactNode => {
-    const onNode = (nodeId: string) => void focusNodesOnCanvas([nodeId]);
+    const onNode = (nodeId: string) => void focusAndRevealNode(nodeId);
     const onFile = (repoId: string, path: string, startLine: number, endLine: number) =>
       openCodePeek({ repoId, path, startLine, endLine });
     if (typeof children === 'string') {

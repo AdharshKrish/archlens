@@ -10,7 +10,7 @@ export function CommandPalette() {
     commandPaletteOpen,
     setCommandPaletteOpen,
     activeWorkspaceId,
-    focusNodesOnCanvas,
+    focusAndRevealNode,
     setDriftPanelOpen,
   } = useWorkspaceStore();
 
@@ -86,11 +86,11 @@ export function CommandPalette() {
                   if (hit.kind === 'drift') {
                     setDriftPanelOpen(true);
                   } else if (hit.kind === 'feature' || hit.node_type === 'user_feature') {
-                    void focusNodesOnCanvas([hit.id], 'end_user', 'features');
+                    void focusAndRevealNode(hit.id, { view: 'end_user', subView: 'features' });
                   } else if (hit.node_type === 'db_table') {
-                    void focusNodesOnCanvas([hit.id], 'technical', 'erd');
+                    void focusAndRevealNode(hit.id, { view: 'technical', subView: 'erd' });
                   } else {
-                    void focusNodesOnCanvas([hit.id], 'technical', 'system');
+                    void focusAndRevealNode(hit.id, { view: 'technical', subView: 'system' });
                   }
                 }}
                 className="flex cursor-pointer items-center justify-between gap-3 rounded-lg px-3 py-2 text-xs text-slate-200 aria-selected:bg-sky-500/20"

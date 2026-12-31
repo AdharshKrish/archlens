@@ -2,7 +2,7 @@ import { AlertTriangle, X, FileText, Code2, Crosshair } from 'lucide-react';
 import { useWorkspaceStore } from '../../store/useWorkspaceStore';
 
 export function DriftPanel() {
-  const { driftPanelOpen, setDriftPanelOpen, driftIssues, focusNodesOnCanvas } =
+  const { driftPanelOpen, setDriftPanelOpen, driftIssues, focusAndRevealNode } =
     useWorkspaceStore();
 
   if (!driftPanelOpen) return null;
@@ -73,7 +73,12 @@ export function DriftPanel() {
               {issue.node_id && (
                 <button
                   type="button"
-                  onClick={() => void focusNodesOnCanvas([issue.node_id!], 'technical', 'system')}
+                  onClick={() =>
+                    void focusAndRevealNode(issue.node_id!, {
+                      view: 'technical',
+                      subView: 'system',
+                    })
+                  }
                   className="mt-2 inline-flex items-center gap-1 rounded-md border border-sky-500/40 bg-sky-500/10 px-2 py-1 text-[10px] font-medium text-sky-200 hover:bg-sky-500/20"
                 >
                   <Crosshair className="h-3 w-3" />

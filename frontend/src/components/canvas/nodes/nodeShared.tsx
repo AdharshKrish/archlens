@@ -1,4 +1,13 @@
-import { Lock, Shield, ShieldAlert, ShieldCheck, AlertTriangle, Globe, KeyRound } from 'lucide-react';
+import {
+  Lock,
+  Shield,
+  ShieldAlert,
+  ShieldCheck,
+  AlertTriangle,
+  Globe,
+  KeyRound,
+} from 'lucide-react';
+import { Handle, Position } from '@xyflow/react';
 import type { AuthBadge, DriftIssue, GraphNodeData } from '../../../types/graph';
 
 export interface ArchNodeProps {
@@ -8,14 +17,83 @@ export interface ArchNodeProps {
   childCount?: number;
   dimmed?: boolean;
   highlighted?: 'origin' | 'upstream' | 'downstream' | 'trace' | null;
+  impactCount?: number;
   authLens?: boolean;
   driftOverlay?: boolean;
   nodeDrifts?: DriftIssue[];
+  layerExpandedState?: { expanded: number; total: number };
   onToggleCollapse?: (id: string) => void;
+  onToggleGroupExpanded?: (id: string) => void;
+  onDrillIntoGroup?: (id: string) => void;
+  onSetLayerExpanded?: (layerId: string, expand: boolean) => void;
   onRunImpact?: (id: string) => void;
   onRunTrace?: (id: string) => void;
   onBridgeToTech?: (techIds: string[]) => void;
   onOpenDrift?: () => void;
+}
+
+export function FourWayHandles({ colorClass = '!bg-sky-400/70' }: { colorClass?: string }) {
+  return (
+    <>
+      <Handle
+        type="target"
+        position={Position.Top}
+        id="top"
+        isConnectable={false}
+        className={`${colorClass} !h-2 !w-2`}
+      />
+      <Handle
+        type="source"
+        position={Position.Bottom}
+        id="bottom"
+        isConnectable={false}
+        className={`${colorClass} !h-2 !w-2`}
+      />
+      <Handle
+        type="target"
+        position={Position.Left}
+        id="left"
+        isConnectable={false}
+        className={`${colorClass} !h-2 !w-2`}
+      />
+      <Handle
+        type="source"
+        position={Position.Right}
+        id="right"
+        isConnectable={false}
+        className={`${colorClass} !h-2 !w-2`}
+      />
+      {/* Reverse-direction handles for back-edges so React Flow emits zero handle warnings */}
+      <Handle
+        type="source"
+        position={Position.Top}
+        id="top"
+        isConnectable={false}
+        className="!pointer-events-none !h-1 !w-1 !border-0 !bg-transparent !opacity-0"
+      />
+      <Handle
+        type="target"
+        position={Position.Bottom}
+        id="bottom"
+        isConnectable={false}
+        className="!pointer-events-none !h-1 !w-1 !border-0 !bg-transparent !opacity-0"
+      />
+      <Handle
+        type="source"
+        position={Position.Left}
+        id="left"
+        isConnectable={false}
+        className="!pointer-events-none !h-1 !w-1 !border-0 !bg-transparent !opacity-0"
+      />
+      <Handle
+        type="target"
+        position={Position.Right}
+        id="right"
+        isConnectable={false}
+        className="!pointer-events-none !h-1 !w-1 !border-0 !bg-transparent !opacity-0"
+      />
+    </>
+  );
 }
 
 export function AuthBadgePill({ badge }: { badge: AuthBadge }) {

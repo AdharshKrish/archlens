@@ -1,7 +1,7 @@
-import { Handle, Position, type NodeProps } from '@xyflow/react';
+import { type NodeProps } from '@xyflow/react';
 import { Database, KeyRound, Link2 } from 'lucide-react';
 import type { TableColumnMeta } from '../../../types/graph';
-import { DriftNodeBadge, highlightRingClass, type ArchNodeProps } from './nodeShared';
+import { DriftNodeBadge, FourWayHandles, highlightRingClass, type ArchNodeProps } from './nodeShared';
 
 export function DbTableNode({ data, selected }: NodeProps) {
   const p = data as unknown as ArchNodeProps;
@@ -15,8 +15,7 @@ export function DbTableNode({ data, selected }: NodeProps) {
       style={{ opacity: p.dimmed ? 0.18 : 1 }}
       className={`h-full w-full overflow-hidden rounded-lg border border-violet-500/40 bg-panel shadow-sm transition-all duration-200 ${highlightRingClass(p.highlighted, selected)}`}
     >
-      <Handle type="target" position={Position.Top} className="!bg-violet-400/80 !h-2 !w-2" />
-      <Handle type="target" position={Position.Left} id="left" className="!bg-violet-400/80 !h-2 !w-2" />
+      <FourWayHandles colorClass="!bg-violet-400/80" />
 
       <div className="flex items-center justify-between border-b border-violet-500/30 bg-violet-500/15 px-3 py-2">
         <div className="flex min-w-0 items-center gap-1.5">
@@ -43,8 +42,6 @@ export function DbTableNode({ data, selected }: NodeProps) {
         )}
       </div>
 
-      <Handle type="source" position={Position.Bottom} className="!bg-violet-400/80 !h-2 !w-2" />
-      <Handle type="source" position={Position.Right} id="right" className="!bg-violet-400/80 !h-2 !w-2" />
     </div>
   );
 }

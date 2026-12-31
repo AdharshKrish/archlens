@@ -93,6 +93,136 @@ export async function calculateElkLayout(
   const visibleIds = new Set(visibleNodes.map((n) => n.id));
   const useHierarchy = subView === 'system';
 
+  const visibleEdges = rawEdges.filter((e) => {
+    if (!visibleIds.has(e.source_id) || !visibleIds.has(e.target_id)) return false;
+    if (useHierarchy && e.edge_type === 'contains') return false;
+    return true;
+  });
+
+  // Bounded-grid fallback for disconnected ERD tables so ERD never sprawls horizontally.
+  if (subView === 'erd') {
+    const degreeIds = new Set<string>();
+    for (const e of visibleEdges) {
+      if (e.source_id === e.target_id) continue;
+      degreeIds.add(e.source_id);
+      degreeIds.add(e.target_id);
+    }
+    const connectedNodes = visibleNodes.filter((n) => degreeIds.has(n.id));
+    const isolatedNodes = visibleNodes.filter((n) => !degreeIds.has(n.id));
+
+    const flowNodes: Node<Record<string, unknown>>[] = [];
+    let nextY = 0;
+
+    if (connectedNodes.length > 0) {
+      const connectedIdSet = new Set(connectedNodes.map((n) => n.id));
+      const connectedEdges = visibleEdges.filter(
+        (e) => connectedIdSet.has(e.source_id) && connectedIdSet.has(e.target_id)
+      );
+      const erdGraph: ElkNode = {
+        id: 'root',
+        layoutOptions: {
+          'elk.algorithm': 'layered',
+          'elk.direction': 'DOWN',
+          'elk.spacing.nodeNode': '48',
+          'elk.spacing.edgeEdge': '22',
+          'elk.layered.spacing.nodeNodeBetweenLayers': '88',
+          'elk.edgeRouting': 'ORTHOGONAL',
+        },
+        children: connectedNodes.map((n) => {
+          const size = estimateNodeSize(n, false);
+          return { id: n.id, width: size.width, height: size.height };
+        }),
+        edges: connectedEdges.map((e) => ({
+          id: e.id,
+          sources: [e.source_id],
+          targets: [e.target_id],
+        })),
+      };
+      const layout = await elk.layout(erdGraph);
+      let maxBottom = 0;
+      for (const child of layout.children ?? []) {
+        const raw = nodeById.get(child.id);
+        if (!raw) continue;
+        const x = child.x ?? 0;
+        const y = child.y ?? 0;
+        const w = child.width ?? 260;
+        const h = child.height ?? 100;
+        maxBottom = Math.max(maxBottom, y + h);
+        flowNodes.push({
+          id: raw.id,
+          type: mapReactFlowNodeType(raw.node_type),
+          position: { x, y },
+          width: w,
+          height: h,
+          style: { width: w, height: h, zIndex: 10 },
+          data: {
+            graphNode: raw,
+            isContainer: false,
+            isCollapsed: false,
+            childCount: 0,
+          },
+        });
+      }
+      nextY = maxBottom + 64;
+    }
+
+    if (isolatedNodes.length > 0) {
+      const sortedIsolated = [...isolatedNodes].sort((a, b) => a.label.localeCompare(b.label));
+      const cols = Math.min(4, Math.max(2, Math.ceil(Math.sqrt(sortedIsolated.length))));
+      const rowCount = Math.ceil(sortedIsolated.length / cols);
+      const dims = sortedIsolated.map((n) => estimateNodeSize(n, false));
+      const colWidths = new Array<number>(cols).fill(0);
+      const rowHeights = new Array<number>(rowCount).fill(0);
+
+      for (let i = 0; i < sortedIsolated.length; i++) {
+        const r = Math.floor(i / cols);
+        const c = i % cols;
+        colWidths[c] = Math.max(colWidths[c], dims[i].width);
+        rowHeights[r] = Math.max(rowHeights[r], dims[i].height);
+      }
+
+      const gapX = 32;
+      const gapY = 28;
+      const colX = new Array<number>(cols).fill(0);
+      for (let c = 1; c < cols; c++) colX[c] = colX[c - 1] + colWidths[c - 1] + gapX;
+      const rowY = new Array<number>(rowCount).fill(nextY);
+      for (let r = 1; r < rowCount; r++) rowY[r] = rowY[r - 1] + rowHeights[r - 1] + gapY;
+
+      sortedIsolated.forEach((raw, i) => {
+        const r = Math.floor(i / cols);
+        const c = i % cols;
+        const { width, height } = dims[i];
+        flowNodes.push({
+          id: raw.id,
+          type: mapReactFlowNodeType(raw.node_type),
+          position: { x: colX[c], y: rowY[r] },
+          width,
+          height,
+          style: { width, height, zIndex: 10 },
+          data: {
+            graphNode: raw,
+            isContainer: false,
+            isCollapsed: false,
+            childCount: 0,
+          },
+        });
+      });
+    }
+
+    const flowEdges: Edge[] = visibleEdges.map((e) => ({
+      id: e.id,
+      source: e.source_id,
+      target: e.target_id,
+      sourceHandle: 'bottom',
+      targetHandle: 'top',
+      label: e.label || e.edge_type.replace(/_/g, ' '),
+      type: 'smoothstep',
+      data: { graphEdge: e },
+    }));
+
+    return { nodes: flowNodes, edges: flowEdges };
+  }
+
   const childrenMap = new Map<string, GraphNodeData[]>();
   const rootNodes: GraphNodeData[] = [];
 
@@ -133,12 +263,6 @@ export async function calculateElkLayout(
       height: size.height,
     };
   };
-
-  const visibleEdges = rawEdges.filter((e) => {
-    if (!visibleIds.has(e.source_id) || !visibleIds.has(e.target_id)) return false;
-    if (useHierarchy && e.edge_type === 'contains') return false;
-    return true;
-  });
 
   const direction =
     subView === 'data_flow' || subView === 'api_map' || subView === 'journeys' ? 'RIGHT' : 'DOWN';

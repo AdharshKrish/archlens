@@ -2,6 +2,7 @@ export type NodeType =
   | 'repo'
   | 'service'
   | 'layer'
+  | 'group'
   | 'module'
   | 'api_endpoint'
   | 'event_topic'
@@ -21,7 +22,18 @@ export type EdgeType =
   | 'imports'
   | 'implements_feature'
   | 'journey_next'
-  | 'cross_repo_call';
+  | 'cross_repo_call'
+  | 'bundled';
+
+export type DetailLevel = 'overview' | 'grouped' | 'full';
+
+export interface GraphStats {
+  total_leaf_nodes: number;
+  total_raw_edges: number;
+  visible_groups: number;
+  visible_layers: number;
+  visible_edges: number;
+}
 
 export type AuthBadge =
   | 'public'
@@ -149,6 +161,11 @@ export interface GraphResponse {
   sub_view: string;
   nodes: GraphNodeData[];
   edges: GraphEdgeData[];
+  detail?: DetailLevel;
+  drill_group_id?: string | null;
+  leaf_to_group?: Record<string, string>;
+  group_to_layer?: Record<string, string>;
+  stats?: GraphStats | null;
 }
 
 export interface DriftIssue {

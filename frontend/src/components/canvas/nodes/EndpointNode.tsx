@@ -1,6 +1,12 @@
-import { Handle, Position, type NodeProps } from '@xyflow/react';
+import { type NodeProps } from '@xyflow/react';
 import { Activity, Radio } from 'lucide-react';
-import { AuthBadgePill, DriftNodeBadge, highlightRingClass, type ArchNodeProps } from './nodeShared';
+import {
+  AuthBadgePill,
+  DriftNodeBadge,
+  FourWayHandles,
+  highlightRingClass,
+  type ArchNodeProps,
+} from './nodeShared';
 
 const METHOD_COLORS: Record<string, string> = {
   GET: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40',
@@ -22,8 +28,7 @@ export function EndpointNode({ data, selected }: NodeProps) {
       style={{ opacity: p.dimmed ? 0.18 : 1 }}
       className={`h-full w-full rounded-lg border border-sky-500/35 bg-panel px-2.5 py-2 shadow-sm transition-all duration-200 ${highlightRingClass(p.highlighted, selected)}`}
     >
-      <Handle type="target" position={Position.Top} className="!bg-emerald-400/70 !h-2 !w-2" />
-      <Handle type="target" position={Position.Left} id="left" className="!bg-emerald-400/70 !h-2 !w-2" />
+      <FourWayHandles colorClass="!bg-emerald-400/70" />
 
       <div className="flex items-center justify-between gap-1.5">
         <span className={`rounded border px-1.5 py-0.5 font-mono text-[10px] font-bold ${methodCls}`}>
@@ -64,8 +69,6 @@ export function EndpointNode({ data, selected }: NodeProps) {
         </button>
       </div>
 
-      <Handle type="source" position={Position.Bottom} className="!bg-sky-400/70 !h-2 !w-2" />
-      <Handle type="source" position={Position.Right} id="right" className="!bg-sky-400/70 !h-2 !w-2" />
     </div>
   );
 }

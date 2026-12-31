@@ -91,6 +91,60 @@ def test_full_api_lifecycle_auth_and_cors(
         )
         assert eu_graph.status_code == 200
         assert len(eu_graph.json()["nodes"]) >= 1
+        assert eu_graph.json()["detail"] == "full"
+        assert eu_graph.json()["stats"]["visible_groups"] == 0
+
+        # 5b. Verify hierarchical graph modes (overview, expanded_groups, drill_group_id, grouped)
+        overview = client.get(
+            f"/api/workspaces/{ws_id}/graph?view=technical&sub_view=system&detail=overview",
+            headers=AUTH_HEADERS,
+        )
+        assert overview.status_code == 200
+        ov_data = overview.json()
+        assert ov_data["detail"] == "overview"
+        assert ov_data["stats"]["visible_layers"] >= 1
+        assert ov_data["stats"]["visible_groups"] >= 1
+        assert ov_data["stats"]["total_leaf_nodes"] >= 4
+        ov_nodes = ov_data["nodes"]
+        assert any(n["node_type"] == "layer" for n in ov_nodes)
+        ov_groups = [n for n in ov_nodes if n["node_type"] == "group"]
+        assert len(ov_groups) == ov_data["stats"]["visible_groups"]
+        assert len(ov_data["leaf_to_group"]) == ov_data["stats"]["total_leaf_nodes"]
+        assert all(n["node_type"] in ("layer", "group") for n in ov_nodes)
+
+        sample_group_id = ov_groups[0]["id"]
+        expanded = client.get(
+            f"/api/workspaces/{ws_id}/graph?view=technical&sub_view=system&detail=overview"
+            f"&expanded_groups={sample_group_id}",
+            headers=AUTH_HEADERS,
+        )
+        assert expanded.status_code == 200
+        exp_nodes = expanded.json()["nodes"]
+        exp_group = next(n for n in exp_nodes if n["id"] == sample_group_id)
+        assert exp_group["metadata"]["is_expanded"] is True
+        assert any(n["parent_id"] == sample_group_id for n in exp_nodes)
+
+        drilled = client.get(
+            f"/api/workspaces/{ws_id}/graph?view=technical&sub_view=system&detail=overview"
+            f"&drill_group_id={sample_group_id}",
+            headers=AUTH_HEADERS,
+        )
+        assert drilled.status_code == 200
+        dr_data = drilled.json()
+        assert dr_data["drill_group_id"] == sample_group_id
+        dr_group = next(n for n in dr_data["nodes"] if n["id"] == sample_group_id)
+        assert dr_group["metadata"]["is_drilled"] is True
+        assert dr_group["metadata"]["is_expanded"] is True
+
+        grouped = client.get(
+            f"/api/workspaces/{ws_id}/graph?view=technical&sub_view=system&detail=grouped",
+            headers=AUTH_HEADERS,
+        )
+        assert grouped.status_code == 200
+        gr_data = grouped.json()
+        assert gr_data["detail"] == "grouped"
+        assert gr_data["stats"]["visible_groups"] >= 1
+        assert any(n["node_type"] not in ("layer", "group") for n in gr_data["nodes"])
 
         # 6. Verify impact & trace endpoints (node IDs include slashes -> :path route)
         orders_id = next(n["id"] for n in erd_graph.json()["nodes"] if n["label"] == "orders")

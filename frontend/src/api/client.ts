@@ -3,6 +3,7 @@ import type {
   AnalyzeTriggerResponse,
   ChatMessageRecord,
   ConnectionConfig,
+  DetailLevel,
   DriftIssue,
   FilePeekResponse,
   GitHubRepoItem,
@@ -340,10 +341,37 @@ export const api = {
       }
     }),
 
-  getGraph: (workspaceId: string, view: ViewMode, subView: SubView) => {
+  getGraph: (
+    workspaceId: string,
+    view: ViewMode,
+    subView: SubView,
+    options?: {
+      detail?: DetailLevel;
+      expandedGroups?: string[];
+      drillGroupId?: string | null;
+    }
+  ) => {
     const apiSubView = subView === 'guide' ? 'features' : subView;
+    const params = new URLSearchParams({
+      view,
+      sub_view: apiSubView,
+    });
+    const supportsDetail =
+      view === 'technical' &&
+      (apiSubView === 'system' || apiSubView === 'data_flow' || apiSubView === 'api_map');
+    if (options?.detail) {
+      params.set('detail', options.detail);
+    } else if (supportsDetail) {
+      params.set('detail', 'overview');
+    }
+    if (options?.expandedGroups && options.expandedGroups.length > 0) {
+      params.set('expanded_groups', options.expandedGroups.join(','));
+    }
+    if (options?.drillGroupId) {
+      params.set('drill_group_id', options.drillGroupId);
+    }
     return apiFetch<GraphResponse>(
-      `/api/workspaces/${workspaceId}/graph?view=${encodeURIComponent(view)}&sub_view=${encodeURIComponent(apiSubView)}`
+      `/api/workspaces/${workspaceId}/graph?${params.toString()}`
     );
   },
 

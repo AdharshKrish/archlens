@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Background,
   Controls,
@@ -10,18 +10,37 @@ import {
   type Edge,
   type Node,
 } from '@xyflow/react';
-import { Activity, Code2, Loader2, MessageSquare, Radio, Users, X } from 'lucide-react';
-import { useWorkspaceStore } from '../../store/useWorkspaceStore';
+import {
+  Activity,
+  ArrowLeft,
+  ChevronRight,
+  Code2,
+  Expand,
+  Loader2,
+  MessageSquare,
+  Minus,
+  Plus,
+  Radio,
+  ScanSearch,
+  Users,
+  X,
+} from 'lucide-react';
+import { isSwimlaneSubView, useWorkspaceStore } from '../../store/useWorkspaceStore';
 import type { DriftIssue, GraphEdgeData, GraphNodeData } from '../../types/graph';
 import { calculateElkLayout } from '../../utils/elkLayout';
+import { layoutSwimlaneGraph } from '../../utils/swimlaneLayout';
 import { DbTableNode } from './nodes/DbTableNode';
 import { EndpointNode } from './nodes/EndpointNode';
 import { ExternalNode } from './nodes/ExternalNode';
 import { FeatureNode } from './nodes/FeatureNode';
+import { GroupNode } from './nodes/GroupNode';
 import { JourneyStepNode } from './nodes/JourneyStepNode';
+import { LayerBandNode } from './nodes/LayerBandNode';
 import { ServiceNode } from './nodes/ServiceNode';
 
 const nodeTypes = {
+  layer: LayerBandNode,
+  group: GroupNode,
   serviceNode: ServiceNode,
   endpointNode: EndpointNode,
   dbTableNode: DbTableNode,
@@ -49,6 +68,15 @@ function edgeStrokeColor(edge: GraphEdgeData, authLens: boolean, isHighlighted: 
       return '#f59e0b';
     case 'journey_next':
       return '#22d3ee';
+    case 'bundled': {
+      const primary = typeof edge.metadata.primary_type === 'string' ? edge.metadata.primary_type : '';
+      if (primary === 'db_read') return '#60a5fa';
+      if (primary === 'db_write') return '#a78bfa';
+      if (primary === 'foreign_key') return '#c084fc';
+      if (primary === 'event_publish' || primary === 'event_consume') return '#e879f9';
+      if (primary === 'cross_repo_call') return '#f59e0b';
+      return '#64748b';
+    }
     default:
       return '#475569';
   }
@@ -57,12 +85,24 @@ function edgeStrokeColor(edge: GraphEdgeData, authLens: boolean, isHighlighted: 
 function GraphCanvasInner() {
   const { fitView } = useReactFlow();
   const {
+    activeWorkspaceId,
+    viewMode,
     rawNodes,
     rawEdges,
     subView,
+    detailLevel,
+    expandedGroupIds,
+    drillGroupId,
+    leafToGroup,
+    groupToLayer,
+    resetViewNonce,
     graphLoading,
     collapsedIds,
     toggleCollapse,
+    toggleGroupExpanded,
+    setLayerExpanded,
+    drillIntoGroup,
+    expandGroups,
     authLens,
     driftOverlay,
     driftIssues,
@@ -83,9 +123,22 @@ function GraphCanvasInner() {
     setDriftPanelOpen,
   } = useWorkspaceStore();
 
-  const [layoutNodes, setLayoutNodes] = useState<Node<Record<string, unknown>>[]>([]);
-  const [layoutEdges, setLayoutEdges] = useState<Edge[]>([]);
+  const [layoutState, setLayoutState] = useState<{
+    nodes: Node<Record<string, unknown>>[];
+    edges: Edge[];
+    sourceRawNodes: GraphNodeData[] | null;
+  }>({ nodes: [], edges: [], sourceRawNodes: null });
+  const layoutNodes = layoutState.nodes;
+  const layoutEdges = layoutState.edges;
   const [layouting, setLayouting] = useState(false);
+  const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
+  const [hoveredEdgeId, setHoveredEdgeId] = useState<string | null>(null);
+  const lastFitKeyRef = useRef<string>('');
+
+  const isSwimlaneMode = useMemo(
+    () => rawNodes.some((n) => n.node_type === 'layer' || n.node_type === 'group'),
+    [rawNodes]
+  );
 
   const driftByNodeId = useMemo(() => {
     const map = new Map<string, DriftIssue[]>();
@@ -98,20 +151,27 @@ function GraphCanvasInner() {
     return map;
   }, [driftIssues]);
 
+  // Compute fit key that changes on workspace/view/subView/detail/drill/reset (not on expand/collapse pan).
+  const currentFitKey = `${activeWorkspaceId ?? ''}|${viewMode}|${subView}|${detailLevel}|${drillGroupId ?? ''}|${resetViewNonce}`;
+
   useEffect(() => {
     let active = true;
+
+    if (isSwimlaneMode) {
+      const res = layoutSwimlaneGraph(rawNodes, rawEdges, subView);
+      setLayoutState({ nodes: res.nodes, edges: res.edges, sourceRawNodes: rawNodes });
+      setLayouting(false);
+      return () => {
+        active = false;
+      };
+    }
+
     setLayouting(true);
     void calculateElkLayout(rawNodes, rawEdges, subView, collapsedIds)
       .then((res) => {
         if (!active) return;
-        setLayoutNodes(res.nodes);
-        setLayoutEdges(res.edges);
+        setLayoutState({ nodes: res.nodes, edges: res.edges, sourceRawNodes: rawNodes });
         setLayouting(false);
-        if (pendingFocusNodeIds.length === 0) {
-          window.requestAnimationFrame(() => {
-            void fitView({ duration: 300, padding: 0.18 });
-          });
-        }
       })
       .catch(() => {
         if (active) setLayouting(false);
@@ -119,20 +179,93 @@ function GraphCanvasInner() {
     return () => {
       active = false;
     };
-  }, [rawNodes, rawEdges, subView, collapsedIds, fitView]);
+  }, [rawNodes, rawEdges, subView, collapsedIds, isSwimlaneMode]);
 
   useEffect(() => {
-    if (pendingFocusNodeIds.length === 0 || layoutNodes.length === 0) return;
+    if (pendingFocusNodeIds.length > 0) return;
+    if (graphLoading || layouting || layoutState.sourceRawNodes !== rawNodes || layoutNodes.length === 0) {
+      return;
+    }
+    if (lastFitKeyRef.current === currentFitKey) return;
+    lastFitKeyRef.current = currentFitKey;
+    const timer = window.setTimeout(() => {
+      void fitView({
+        padding: 0.06,
+        minZoom: 0.42,
+        maxZoom: 1.0,
+        duration: 240,
+      });
+    }, 60);
+    return () => window.clearTimeout(timer);
+  }, [
+    currentFitKey,
+    graphLoading,
+    layouting,
+    layoutState.sourceRawNodes,
+    rawNodes,
+    layoutNodes.length,
+    pendingFocusNodeIds.length,
+    fitView,
+  ]);
+
+  useEffect(() => {
+    if (pendingFocusNodeIds.length === 0) return;
+    if (graphLoading || layouting || layoutState.sourceRawNodes !== rawNodes) return;
     const valid = pendingFocusNodeIds
       .filter((id) => layoutNodes.some((n) => n.id === id))
       .map((id) => ({ id }));
     if (valid.length > 0) {
       window.setTimeout(() => {
-        void fitView({ nodes: valid, duration: 600, padding: 0.45 });
+        void fitView({
+          nodes: valid,
+          duration: 450,
+          padding: 0.55,
+          minZoom: 0.65,
+          maxZoom: 1.05,
+        });
       }, 120);
     }
     clearPendingFocus();
-  }, [pendingFocusNodeIds, layoutNodes, fitView, clearPendingFocus]);
+  }, [
+    pendingFocusNodeIds,
+    layoutNodes,
+    layoutState.sourceRawNodes,
+    rawNodes,
+    graphLoading,
+    layouting,
+    fitView,
+    clearPendingFocus,
+  ]);
+
+  // Map impacted leaf nodes to their owning groups for Overview highlighting & "Expand Impacted Groups".
+  const impactByGroup = useMemo(() => {
+    const counts = new Map<string, number>();
+    const roles = new Map<string, 'origin' | 'upstream' | 'downstream'>();
+    const collapsedImpactedGroups = new Set<string>();
+    if (!impactResult) {
+      return { counts, roles, collapsedImpactedGroups };
+    }
+
+    const rank = { downstream: 1, upstream: 2, origin: 3 };
+    const record = (leafId: string, role: 'origin' | 'upstream' | 'downstream') => {
+      const gid = leafToGroup[leafId];
+      if (!gid) return;
+      counts.set(gid, (counts.get(gid) ?? 0) + 1);
+      const prev = roles.get(gid);
+      if (!prev || rank[role] > rank[prev]) {
+        roles.set(gid, role);
+      }
+      if (!expandedGroupIds.includes(gid) && drillGroupId !== gid) {
+        collapsedImpactedGroups.add(gid);
+      }
+    };
+
+    record(impactResult.origin_node_id, 'origin');
+    for (const id of impactResult.upstream_ids) record(id, 'upstream');
+    for (const id of impactResult.downstream_ids) record(id, 'downstream');
+
+    return { counts, roles, collapsedImpactedGroups };
+  }, [impactResult, leafToGroup, expandedGroupIds, drillGroupId]);
 
   const enrichedNodes = useMemo(() => {
     const upstreamSet = new Set(impactResult?.upstream_ids ?? []);
@@ -141,38 +274,57 @@ function GraphCanvasInner() {
 
     return layoutNodes.map((n) => {
       const graphNode = n.data.graphNode as GraphNodeData;
+      const isLayer = graphNode.node_type === 'layer';
+      const isGroup = graphNode.node_type === 'group';
+
       let highlighted: 'origin' | 'upstream' | 'downstream' | 'trace' | null = null;
       let dimmed = false;
+      let impactCount = 0;
 
-      if (impactResult) {
-        if (n.id === impactResult.origin_node_id) {
-          highlighted = 'origin';
-        } else if (upstreamSet.has(n.id)) {
-          highlighted = 'upstream';
-        } else if (downstreamSet.has(n.id)) {
-          highlighted = 'downstream';
-        } else {
-          dimmed = true;
-        }
-      } else if (tracedPath) {
-        if (traceSet.has(n.id)) {
-          highlighted = 'trace';
-        } else {
-          dimmed = true;
+      if (!isLayer) {
+        if (impactResult) {
+          if (n.id === impactResult.origin_node_id) {
+            highlighted = 'origin';
+          } else if (upstreamSet.has(n.id)) {
+            highlighted = 'upstream';
+          } else if (downstreamSet.has(n.id)) {
+            highlighted = 'downstream';
+          } else if (isGroup && impactByGroup.roles.has(n.id)) {
+            highlighted = impactByGroup.roles.get(n.id) ?? null;
+            impactCount = impactByGroup.counts.get(n.id) ?? 0;
+          } else if (isGroup && n.data.isContainer) {
+            // Keep expanded group container subtly visible when a child leaf is impacted.
+            dimmed = false;
+          } else {
+            dimmed = true;
+          }
+        } else if (tracedPath) {
+          if (traceSet.has(n.id)) {
+            highlighted = 'trace';
+          } else if (isGroup && n.data.isContainer) {
+            dimmed = false;
+          } else {
+            dimmed = true;
+          }
         }
       }
 
       return {
         ...n,
-        selected: n.id === selectedNodeId,
+        selected: !isLayer && n.id === selectedNodeId,
         data: {
           ...n.data,
           dimmed,
           highlighted,
+          impactCount,
           authLens,
           driftOverlay,
           nodeDrifts: driftByNodeId.get(graphNode.id) ?? [],
           onToggleCollapse: toggleCollapse,
+          onToggleGroupExpanded: (id: string) => void toggleGroupExpanded(id),
+          onDrillIntoGroup: (id: string) => void drillIntoGroup(id),
+          onSetLayerExpanded: (layerId: string, expand: boolean) =>
+            void setLayerExpanded(layerId, expand),
           onRunImpact: (id: string) => void runImpact(id),
           onRunTrace: (id: string) => void runTrace(id),
           onBridgeToTech: (techIds: string[]) => {
@@ -187,12 +339,16 @@ function GraphCanvasInner() {
   }, [
     layoutNodes,
     impactResult,
+    impactByGroup,
     tracedPath,
     selectedNodeId,
     authLens,
     driftOverlay,
     driftByNodeId,
     toggleCollapse,
+    toggleGroupExpanded,
+    drillIntoGroup,
+    setLayerExpanded,
     runImpact,
     runTrace,
     focusNodesOnCanvas,
@@ -203,43 +359,173 @@ function GraphCanvasInner() {
     const impactEdgeSet = new Set(impactResult?.highlighted_edge_ids ?? []);
     const traceEdgeSet = new Set(tracedPath?.highlighted_edge_ids ?? []);
 
+    const selectedNode = rawNodes.find((n) => n.id === selectedNodeId);
+    const activeFocusNodeId =
+      hoveredNodeId ??
+      (selectedNode && selectedNode.node_type !== 'layer' ? selectedNodeId : null);
+    const hasHoverFocus = Boolean(!impactResult && !tracedPath && (hoveredEdgeId || activeFocusNodeId));
+
     return layoutEdges.map((edge) => {
       const raw = edge.data?.graphEdge as GraphEdgeData | undefined;
-      const inImpact = impactResult ? impactEdgeSet.has(edge.id) : false;
+      const isBundled = raw?.edge_type === 'bundled';
+      const bundledCount =
+        isBundled && typeof raw?.metadata.count === 'number' ? raw.metadata.count : 1;
+
+      const bundledImpacted =
+        Boolean(impactResult) &&
+        isBundled &&
+        impactByGroup.roles.has(edge.source) &&
+        impactByGroup.roles.has(edge.target);
+
+      const inImpact = impactResult ? impactEdgeSet.has(edge.id) || bundledImpacted : false;
       const inTrace = tracedPath ? traceEdgeSet.has(edge.id) : false;
       const isHighlighted = inImpact || inTrace;
-      const isDimmed = Boolean((impactResult && !inImpact) || (tracedPath && !inTrace));
+
+      const isConnectedToFocus =
+        hasHoverFocus &&
+        (hoveredEdgeId === edge.id ||
+          (activeFocusNodeId !== null &&
+            (edge.source === activeFocusNodeId || edge.target === activeFocusNodeId)));
+
+      const isDimmed = Boolean(
+        (impactResult && !inImpact) ||
+          (tracedPath && !inTrace) ||
+          (hasHoverFocus && !isConnectedToFocus)
+      );
+
       const isEgress = raw?.metadata.egress === true || raw?.edge_type === 'cross_repo_call';
-      const stroke = raw ? edgeStrokeColor(raw, authLens, inTrace) : '#475569';
+      const baseStroke = raw ? edgeStrokeColor(raw, authLens, inTrace) : '#475569';
+      const stroke = inImpact
+        ? '#fbbf24'
+        : isConnectedToFocus
+          ? isBundled
+            ? '#38bdf8'
+            : baseStroke === '#475569'
+              ? '#38bdf8'
+              : baseStroke
+          : baseStroke;
+
+      const restingWidth = isBundled ? Math.min(4, 1.5 + Math.log2(bundledCount + 1) * 0.7) : 1.5;
+      const strokeWidth = isHighlighted
+        ? Math.max(2.6, restingWidth + 0.8)
+        : isConnectedToFocus
+          ? Math.max(2.4, restingWidth + 0.8)
+          : restingWidth;
+
+      const opacity = isDimmed
+        ? impactResult || tracedPath
+          ? 0.12
+          : 0.1
+        : isHighlighted || isConnectedToFocus
+          ? 1
+          : isBundled
+            ? 0.42
+            : 0.85;
+
+      const showLabel =
+        !isDimmed && (!isBundled || isConnectedToFocus || isHighlighted || opacity >= 0.42);
 
       return {
         ...edge,
         animated: isHighlighted,
         className: inTrace ? 'archlens-edge-animated' : undefined,
+        label: showLabel ? edge.label : undefined,
         style: {
-          stroke: inImpact ? '#fbbf24' : stroke,
-          strokeWidth: isHighlighted ? 2.6 : 1.5,
+          stroke,
+          strokeWidth,
           strokeDasharray: authLens && isEgress ? '6 4' : undefined,
-          opacity: isDimmed ? 0.14 : 0.92,
+          opacity,
+          transition: 'opacity 160ms ease, stroke 160ms ease, stroke-width 160ms ease',
         },
-        labelStyle: { fill: '#cbd5e1', fontSize: 10, fontWeight: 500 },
-        labelBgStyle: { fill: '#0b1120', fillOpacity: 0.85 },
-        labelBgPadding: [4, 2] as [number, number],
-        labelBgBorderRadius: 4,
+        labelStyle: {
+          fill: isConnectedToFocus || isHighlighted ? '#f8fafc' : '#cbd5e1',
+          fontSize: 10,
+          fontWeight: isBundled ? 600 : 500,
+        },
+        labelBgStyle: {
+          fill: '#0b1120',
+          fillOpacity: isConnectedToFocus || isHighlighted ? 0.96 : 0.88,
+          stroke: isConnectedToFocus || isHighlighted ? stroke : '#1e2c4a',
+          strokeWidth: 0.75,
+        },
+        labelBgPadding: [5, 2] as [number, number],
+        labelBgBorderRadius: 6,
         markerEnd: {
           type: MarkerType.ArrowClosed,
-          color: inImpact ? '#fbbf24' : stroke,
-          width: 14,
-          height: 14,
+          color: stroke,
+          width: isBundled ? 12 : 14,
+          height: isBundled ? 12 : 14,
         },
+        zIndex: isHighlighted || isConnectedToFocus ? 20 : 0,
       };
     });
-  }, [layoutEdges, impactResult, tracedPath, authLens]);
+  }, [
+    layoutEdges,
+    rawNodes,
+    selectedNodeId,
+    hoveredNodeId,
+    hoveredEdgeId,
+    impactResult,
+    impactByGroup,
+    tracedPath,
+    authLens,
+  ]);
 
-  const selectedNode = rawNodes.find((n) => n.id === selectedNodeId) ?? null;
+  const selectedNode = rawNodes.find((n) => n.id === selectedNodeId && n.node_type !== 'layer') ?? null;
+
+  const drilledGroupNode = drillGroupId
+    ? rawNodes.find((n) => n.id === drillGroupId) ?? null
+    : null;
+  const drilledLayerId = drillGroupId
+    ? drilledGroupNode?.parent_id ?? groupToLayer[drillGroupId] ?? null
+    : null;
+  const drilledLayerLabel = drilledLayerId
+    ? rawNodes.find((n) => n.id === drilledLayerId)?.label ??
+      drilledLayerId.replace(/^layer:/, '').replace(/_/g, ' ')
+    : drilledGroupNode?.layer ?? null;
+
+  const canExpandImpacted =
+    Boolean(impactResult) &&
+    isSwimlaneSubView(viewMode, subView) &&
+    detailLevel === 'overview' &&
+    impactByGroup.collapsedImpactedGroups.size > 0;
 
   return (
-    <div className="relative h-full w-full bg-canvas">
+    <div className="relative flex h-full w-full flex-col bg-canvas">
+      {/* Drill-In Breadcrumb Bar (non-overlapping dedicated strip) */}
+      {drillGroupId && (
+        <div className="z-20 flex shrink-0 items-center justify-between gap-2 border-b border-sky-500/30 bg-panel/95 px-4 py-1.5 text-xs text-slate-200 backdrop-blur">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => void drillIntoGroup(null)}
+              className="text-slate-400 transition hover:text-sky-200"
+            >
+              All Layers
+            </button>
+            {drilledLayerLabel && (
+              <>
+                <ChevronRight className="h-3 w-3 shrink-0 text-slate-500" />
+                <span className="truncate capitalize text-slate-300">{drilledLayerLabel}</span>
+              </>
+            )}
+            <ChevronRight className="h-3 w-3 shrink-0 text-slate-500" />
+            <span className="max-w-[260px] truncate font-semibold text-sky-200">
+              {drilledGroupNode?.label ?? drillGroupId}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => void drillIntoGroup(null)}
+            className="inline-flex shrink-0 items-center gap-1 rounded-full border border-sky-500/40 bg-sky-500/15 px-2.5 py-0.5 text-[10px] font-medium text-sky-200 hover:bg-sky-500/25"
+          >
+            <ArrowLeft className="h-2.5 w-2.5" />
+            Back to Overview
+          </button>
+        </div>
+      )}
+
+      <div className="relative min-h-0 flex-1 w-full">
       {(graphLoading || layouting) && (
         <div className="pointer-events-none absolute right-4 top-3 z-20 inline-flex items-center gap-1.5 rounded-full border border-borderSubtle bg-panel/90 px-3 py-1 text-[11px] text-slate-300 backdrop-blur">
           <Loader2 className="h-3 w-3 animate-spin text-sky-400" />
@@ -249,13 +535,23 @@ function GraphCanvasInner() {
 
       {/* Impact summary banner */}
       {impactResult && (
-        <div className="absolute left-1/2 top-3 z-20 flex -translate-x-1/2 items-center gap-3 rounded-full border border-amber-400/50 bg-panel/95 px-4 py-1.5 text-xs text-amber-100 shadow-xl backdrop-blur">
+        <div className="absolute left-1/2 top-3 z-20 flex -translate-x-1/2 flex-wrap items-center justify-center gap-2.5 rounded-full border border-amber-400/50 bg-panel/95 px-4 py-1.5 text-xs text-amber-100 shadow-xl backdrop-blur">
           <Activity className="h-3.5 w-3.5 text-amber-300" />
           <span>
             <strong>{impactResult.upstream_ids.length}</strong> upstream,{' '}
             <strong>{impactResult.downstream_ids.length}</strong> downstream,{' '}
             <strong>{impactResult.affected_feature_ids.length}</strong> end-user feature(s) affected
           </span>
+          {canExpandImpacted && (
+            <button
+              type="button"
+              onClick={() => void expandGroups(Array.from(impactByGroup.collapsedImpactedGroups))}
+              className="inline-flex items-center gap-1 rounded-full border border-amber-400/50 bg-amber-500/20 px-2 py-0.5 text-[10px] font-semibold text-amber-100 hover:bg-amber-500/30"
+            >
+              <Expand className="h-2.5 w-2.5" />
+              Expand Impacted Groups ({impactByGroup.collapsedImpactedGroups.size})
+            </button>
+          )}
           {impactResult.affected_feature_ids.length > 0 && (
             <button
               type="button"
@@ -300,48 +596,80 @@ function GraphCanvasInner() {
 
       {/* Selected node quick action bar */}
       {selectedNode && (
-        <div className="absolute left-4 bottom-4 z-20 flex max-w-md flex-wrap items-center gap-1.5 rounded-xl border border-borderSubtle bg-panel/95 px-3 py-2 shadow-xl backdrop-blur">
+        <div className="absolute bottom-4 left-4 z-20 flex max-w-md flex-wrap items-center gap-1.5 rounded-xl border border-borderSubtle bg-panel/95 px-3 py-2 shadow-xl backdrop-blur">
           <div className="mr-1 min-w-0 max-w-[180px]">
             <div className="truncate text-xs font-semibold text-slate-100">{selectedNode.label}</div>
             <div className="text-[10px] text-slate-400">{selectedNode.node_type}</div>
           </div>
 
-          {selectedNode.repo_id && selectedNode.file_path && (
-            <button
-              type="button"
-              onClick={() =>
-                openCodePeek({
-                  repoId: selectedNode.repo_id!,
-                  path: selectedNode.file_path!,
-                  startLine: selectedNode.start_line ?? 1,
-                  endLine: selectedNode.end_line ?? (selectedNode.start_line ?? 1) + 45,
-                })
-              }
-              className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-surface px-2 py-1 text-[11px] text-slate-200 hover:bg-slate-800"
-            >
-              <Code2 className="h-3 w-3 text-sky-300" />
-              Inspect Code
-            </button>
-          )}
+          {selectedNode.node_type === 'group' ? (
+            <>
+              <button
+                type="button"
+                onClick={() => void toggleGroupExpanded(selectedNode.id)}
+                className="inline-flex items-center gap-1 rounded-md border border-sky-500/40 bg-sky-500/15 px-2 py-1 text-[11px] text-sky-200 hover:bg-sky-500/25"
+              >
+                {expandedGroupIds.includes(selectedNode.id) || detailLevel === 'grouped' ? (
+                  <>
+                    <Minus className="h-3 w-3" />
+                    Collapse
+                  </>
+                ) : (
+                  <>
+                    <Plus className="h-3 w-3" />
+                    Expand
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => void drillIntoGroup(selectedNode.id)}
+                className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-surface px-2 py-1 text-[11px] text-slate-200 hover:bg-slate-800"
+              >
+                <ScanSearch className="h-3 w-3 text-sky-300" />
+                Drill In
+              </button>
+            </>
+          ) : (
+            <>
+              {selectedNode.repo_id && selectedNode.file_path && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    openCodePeek({
+                      repoId: selectedNode.repo_id!,
+                      path: selectedNode.file_path!,
+                      startLine: selectedNode.start_line ?? 1,
+                      endLine: selectedNode.end_line ?? (selectedNode.start_line ?? 1) + 45,
+                    })
+                  }
+                  className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-surface px-2 py-1 text-[11px] text-slate-200 hover:bg-slate-800"
+                >
+                  <Code2 className="h-3 w-3 text-sky-300" />
+                  Inspect Code
+                </button>
+              )}
 
-          <button
-            type="button"
-            onClick={() => void runImpact(selectedNode.id)}
-            className="inline-flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[11px] text-amber-200 hover:bg-amber-500/20"
-          >
-            <Activity className="h-3 w-3" />
-            Impact
-          </button>
+              <button
+                type="button"
+                onClick={() => void runImpact(selectedNode.id)}
+                className="inline-flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[11px] text-amber-200 hover:bg-amber-500/20"
+              >
+                <Activity className="h-3 w-3" />
+                Impact
+              </button>
 
-          {selectedNode.node_type === 'api_endpoint' && (
-            <button
-              type="button"
-              onClick={() => void runTrace(selectedNode.id)}
-              className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/10 px-2 py-1 text-[11px] text-emerald-200 hover:bg-emerald-500/20"
-            >
-              <Radio className="h-3 w-3" />
-              Trace
-            </button>
+              {selectedNode.node_type === 'api_endpoint' && (
+                <button
+                  type="button"
+                  onClick={() => void runTrace(selectedNode.id)}
+                  className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/10 px-2 py-1 text-[11px] text-emerald-200 hover:bg-emerald-500/20"
+                >
+                  <Radio className="h-3 w-3" />
+                  Trace
+                </button>
+              )}
+            </>
           )}
 
           <button
@@ -372,11 +700,20 @@ function GraphCanvasInner() {
           nodes={enrichedNodes}
           edges={enrichedEdges}
           nodeTypes={nodeTypes}
-          onNodeClick={(_e, node) => selectNode(node.id)}
+          onNodeClick={(_e, node) => {
+            if (node.type === 'layer') return;
+            selectNode(node.id);
+          }}
+          onNodeMouseEnter={(_e, node) => {
+            if (node.type === 'layer') return;
+            setHoveredNodeId(node.id);
+          }}
+          onNodeMouseLeave={() => setHoveredNodeId(null)}
+          onEdgeMouseEnter={(_e, edge) => setHoveredEdgeId(edge.id)}
+          onEdgeMouseLeave={() => setHoveredEdgeId(null)}
           onPaneClick={() => selectNode(null)}
           minZoom={0.15}
           maxZoom={2.2}
-          fitView
         >
           <Background color="#1a2744" gap={22} size={1} />
           <Controls showInteractive={false} />
@@ -385,6 +722,8 @@ function GraphCanvasInner() {
             zoomable
             nodeColor={(n) => {
               const t = (n.data?.graphNode as GraphNodeData | undefined)?.node_type;
+              if (t === 'layer') return 'rgba(30, 41, 59, 0.25)';
+              if (t === 'group') return '#475569';
               if (t === 'db_table') return '#8b5cf6';
               if (t === 'api_endpoint') return '#0ea5e9';
               if (t === 'user_feature') return '#14b8a6';
@@ -395,6 +734,7 @@ function GraphCanvasInner() {
           />
         </ReactFlow>
       )}
+      </div>
     </div>
   );
 }
